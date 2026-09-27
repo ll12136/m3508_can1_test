@@ -33,33 +33,33 @@
 #include "can.h"
 
 
-/*CAN发送或是接收的ID*/
+/* CAN发送或接收的报文ID */
 typedef enum
 {
-	CAN_2006Moto_ALL_ID = 0x200,
-	CAN_2006Moto1_ID = 0x201,
-	CAN_2006Moto2_ID = 0x202,
-	CAN_2006Moto3_ID = 0x203,
-	CAN_2006Moto4_ID = 0x204,
+	CAN_2006Moto_ALL_ID = 0x200,	// 控制帧：同时控制4个电机
+	CAN_2006Moto1_ID = 0x201,		// 电机1反馈帧
+	CAN_2006Moto2_ID = 0x202,		// 电机2反馈帧
+	CAN_2006Moto3_ID = 0x203,		// 电机3反馈帧
+	CAN_2006Moto4_ID = 0x204,		// 电机4反馈帧
 }CAN_Message_ID;
 
 
 #define FILTER_BUF_LEN		5
-/*接收到的云台电机的参数结构体*/
+/* 接收到的云台电机参数结构体 */
 typedef struct{
-	int16_t	 	speed_rpm;
-  float  	real_current;
-  int16_t  	given_current;
-  uint8_t  	hall;
-	uint16_t 	angle;				//abs angle range:[0,8191]
-	uint16_t 	last_angle;	//abs angle range:[0,8191]
-	uint16_t	offset_angle;
-	int32_t		round_cnt;
-	int32_t		total_angle;
-	u8			buf_idx;
-	u16			angle_buf[FILTER_BUF_LEN];
-	u16			fited_angle;
-	u32			msg_cnt;
+	int16_t	 	speed_rpm;			// 电机转速(rpm)
+  float  	real_current;		// 实际电流(A)
+  int16_t  	given_current;		// 给定电流
+  uint8_t  	hall;				// 电机温度(反馈帧第7字节，原字段名为hall)
+	uint16_t 	angle;				// 绝对角度，范围[0,8191]
+	uint16_t 	last_angle;			// 上一次绝对角度，范围[0,8191]
+	uint16_t	offset_angle;		// 初始角度偏移
+	int32_t		round_cnt;			// 圈数计数
+	int32_t		total_angle;		// 累计总角度(圈数×8192 + 当前角度 - 偏移)
+	u8			buf_idx;			// 缓冲索引
+	u16			angle_buf[FILTER_BUF_LEN];	// 角度滤波缓冲
+	u16			fited_angle;		// 拟合后的角度
+	u32			msg_cnt;			// 消息计数
 }moto_measure_t;
 
 

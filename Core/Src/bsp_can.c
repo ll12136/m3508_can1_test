@@ -24,7 +24,7 @@
 #include "can.h"
 #include "bsp_can.h"
 
-// list of 4, store the information (in structure 'moto_measure_t') of 4 motors respectively
+// 长度为4的数组，分别存储4个电机的测量信息(结构体 moto_measure_t)
 moto_measure_t moto_chassis[4] = {0};
 
 
@@ -37,7 +37,7 @@ moto_measure_t moto_chassis[4] = {0};
  *******************************************************************************************/
 void my_can_filter_init_recv_all(CAN_HandleTypeDef* _hcan)
 {
-	//can1 &can2 use same filter config
+	// CAN1 与 CAN2 使用相同的滤波器配置
 	CAN_FilterTypeDef		CAN_FilterConfigStructure;
 
 //	CAN_FilterConfigStructure.FilterNumber = 0;
@@ -48,7 +48,7 @@ void my_can_filter_init_recv_all(CAN_HandleTypeDef* _hcan)
 	CAN_FilterConfigStructure.FilterMaskIdHigh = 0x0000;
 	CAN_FilterConfigStructure.FilterMaskIdLow = 0x0000;
 	CAN_FilterConfigStructure.FilterFIFOAssignment = CAN_FilterFIFO0;
-	CAN_FilterConfigStructure.FilterBank = 14;//can1(0-13)和can2(14-27)分别得到一半的filter
+	CAN_FilterConfigStructure.FilterBank = 14;// CAN1(0-13)和CAN2(14-27)各占一半滤波器组
 	CAN_FilterConfigStructure.FilterActivation = ENABLE;
 
 	if(HAL_CAN_ConfigFilter(_hcan, &CAN_FilterConfigStructure) != HAL_OK)
@@ -71,8 +71,8 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* hcan)
 	uint8_t Data[8];
 	uint8_t MotorID;
 	
-	Rx1Message.StdId = 0x201;  // 0x200 + CANID    0x200?
-	Rx1Message.ExtId = 0;  // CAN_ID_STD, ExtId is invalid
+	Rx1Message.StdId = 0x201;  // 反馈帧ID = 0x200 + 电机ID(1~4)，即0x201~0x204
+	Rx1Message.ExtId = 0;  // 标准帧，不使用扩展ID
 	Rx1Message.IDE = CAN_ID_STD;
 	Rx1Message.RTR = CAN_RTR_DATA;
 	Rx1Message.DLC = 0x08;
@@ -95,7 +95,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* hcan)
 		
 	
 //	get_moto_measure(&moto_chassis[MotorID], Data);
-	/* get_moto_measure (1 motor) */
+	/* 解析单个电机的测量数据 */
 	moto_chassis[MotorID].last_angle = moto_chassis[MotorID].angle;
 	moto_chassis[MotorID].angle = (uint16_t)(Data[0]<<8 | Data[1]) ;
 	moto_chassis[MotorID].speed_rpm  = (int16_t)(Data[2]<<8 | Data[3]);
@@ -108,7 +108,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* hcan)
 	moto_chassis[MotorID].total_angle = moto_chassis[MotorID].round_cnt * 8192 + moto_chassis[MotorID].angle - moto_chassis[MotorID].offset_angle;
 	
 	
-	/*#### add enable can it again to solve can receive only one ID problem!!!####**/
+	/* 再次使能CAN接收中断，解决只能收到一个ID的问题 */
 	__HAL_CAN_ENABLE_IT(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
 
 
@@ -137,7 +137,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* hcan)
 //}
 
 
-/*this function should be called after system+can init */
+/* 此函数应在系统初始化和CAN初始化完成之后调用 */
 //void get_moto_offset(moto_measure_t *ptr, CAN_HandleTypeDef* hcan)
 //{
 //	ptr->angle = (uint16_t)(hcan->pRxMsg->Data[0]<<8 | hcan->pRxMsg->Data[1]) ;
@@ -176,8 +176,8 @@ void set_moto_current(CAN_HandleTypeDef* hcan, s16 iq1, s16 iq2, s16 iq3, s16 iq
 	uint8_t Data[8];
 	uint32_t Mailbox=0;
 	
-	CanTx.StdId = 0x200;  // 0x200
-	CanTx.ExtId = 0;  // CAN_ID_STD, ExtId is invalid
+	CanTx.StdId = 0x200;  // 控制帧ID 0x200
+	CanTx.ExtId = 0;  // 标准帧，不使用扩展ID
 	CanTx.IDE = CAN_ID_STD;
 	CanTx.RTR = CAN_RTR_DATA;
 	CanTx.DLC = 0x08;

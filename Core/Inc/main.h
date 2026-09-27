@@ -60,6 +60,10 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define LED_Pin GPIO_PIN_10
 #define LED_GPIO_Port GPIOH
+#define X42_DIR_Pin GPIO_PIN_12
+#define X42_DIR_GPIO_Port GPIOB
+#define X42_EN_Pin GPIO_PIN_13
+#define X42_EN_GPIO_Port GPIOB
 /* USER CODE BEGIN Private defines */
 
 /* USER CODE END Private defines */

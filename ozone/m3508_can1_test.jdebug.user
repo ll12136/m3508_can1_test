@@ -1,0 +1,25 @@
+
+
+OpenDocument="motor_control.h", FilePath="D:/RCup/m3508_can1_test/Core/Inc/motor_control.h", Line=0
+OpenDocument="arm_system.c", FilePath="D:/RCup/m3508_can1_test/Core/Src/arm_system.c", Line=10
+OpenDocument="app_main.c", FilePath="D:/RCup/m3508_can1_test/Core/Src/app_main.c", Line=21
+OpenToolbar="Debug", Floating=0, x=0, y=0
+OpenWindow="Registers 1", DockArea=RIGHT, x=0, y=1, w=300, h=765, FilterBarShown=0, TotalValueBarShown=0, ToolBarShown=0, FilteredItems=[], RefreshRate=1
+OpenWindow="Disassembly", DockArea=RIGHT, x=0, y=0, w=300, h=278, FilterBarShown=0, TotalValueBarShown=0, ToolBarShown=0
+OpenWindow="Memory 1", DockArea=BOTTOM, x=1, y=0, w=1296, h=377, FilterBarShown=0, TotalValueBarShown=0, ToolBarShown=0, EditorAddress=0xF0
+OpenWindow="Watched Data 1", DockArea=LEFT, x=0, y=0, w=438, h=255, FilterBarShown=0, TotalValueBarShown=0, ToolBarShown=0
+OpenWindow="Functions", DockArea=LEFT, x=0, y=1, w=438, h=788, FilterBarShown=0, TotalValueBarShown=0, ToolBarShown=0
+OpenWindow="Console", DockArea=BOTTOM, x=0, y=0, w=1263, h=377, FilterBarShown=0, TotalValueBarShown=0, ToolBarShown=0
+SmartViewPlugin="", Page="", Toolbar="Hidden", Window="SmartView 1"
+TableHeader="Functions", SortCol="Name", SortOrder="ASCENDING", VisibleCols=["Name";"Address";"Size";"#Insts";"Source"], ColWidths=[1226;104;100;100;254]
+TableHeader="Power Sampling", SortCol="None", SortOrder="ASCENDING", VisibleCols=["Index";"Time";"Ch 0"], ColWidths=[100;100;100]
+TableHeader="Registers 1", SortCol="Name", SortOrder="ASCENDING", VisibleCols=["Name";"Value";"Description"], ColWidths=[100;144;294]
+TableHeader="RegisterSelectionDialog", SortCol="None", SortOrder="ASCENDING", VisibleCols=[], ColWidths=[]
+TableHeader="TargetExceptionDialog", SortCol="Name", SortOrder="ASCENDING", VisibleCols=["Name";"Value";"Address";"Description"], ColWidths=[27;27;27;27]
+TableHeader="Watched Data 1", SortCol="Expression", SortOrder="ASCENDING", VisibleCols=["Expression";"Value";"Location";"Refresh"], ColWidths=[122;100;104;112]
+WatchedExpression="arm_system", Window=Watched Data 1
+WatchedExpression="motor", Window=Watched Data 1
+WatchedExpression="stepper", Window=Watched Data 1
+WatchedExpression="arm_system", Window=Watched Data 1
+WatchedExpression="motor", Window=Watched Data 1
+WatchedExpression="stepper", Window=Watched Data 1

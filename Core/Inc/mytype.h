@@ -31,34 +31,34 @@
 #include <string.h>
 #include <stdbool.h>
 
+/* 常用数据类型重命名，简化代码书写 */
+typedef uint8_t 	u8;   /* 无符号8位  */
+typedef uint16_t 	u16;  /* 无符号16位 */
+typedef uint32_t 	u32;  /* 无符号32位 */
 
-typedef uint8_t 	u8;
-typedef uint16_t 	u16;
-typedef uint32_t 	u32;
+typedef int8_t 		s8;   /* 有符号8位  */
+typedef int16_t 	s16;  /* 有符号16位 */
+typedef int32_t		s32;  /* 有符号32位 */
 
-typedef int8_t 		s8;
-typedef int16_t 	s16;
-typedef int32_t		s32;
+typedef volatile uint8_t 	vu8;  /* 易变的(volatile)无符号8位  */
+typedef volatile uint16_t 	vu16; /* 易变的(volatile)无符号16位 */
+typedef volatile uint32_t 	vu32; /* 易变的(volatile)无符号32位 */
 
-typedef volatile uint8_t 	vu8;
-typedef volatile uint16_t 	vu16;
-typedef volatile uint32_t 	vu32;
+typedef volatile int8_t 	vs8;  /* 易变的(volatile)有符号8位  */
+typedef volatile int16_t 	vs16; /* 易变的(volatile)有符号16位 */
+typedef volatile int32_t	vs32; /* 易变的(volatile)有符号32位 */
 
-typedef volatile int8_t 	vs8;
-typedef volatile int16_t 	vs16;
-typedef volatile int32_t	vs32;
-
-
+/* 数据转换联合体：用不同格式解析同一段内存，便于角度/角速度等数据的存取 */
 typedef union{
-	s8 		s8_fmt[8];	//for angle and omega
-	u8 		u8_fmt[8];	//for angle and omega
-	char 	ch_fmt[8];	//
-	s16		s16_fmt[4];
-	u16		u16_fmt[4];
-	s32 	s32_fmt[2];
-	u32 	u32_fmt[2];
-	float 	f32_fmt[2];
-	double 	d64_fmt;
-}data_convert_ut;	//for diaobi gyro
+	s8 		s8_fmt[8];	// 有符号8位格式，用于角度和角速度
+	u8 		u8_fmt[8];	// 无符号8位格式，用于角度和角速度
+	char 	ch_fmt[8];	// 字符格式
+	s16		s16_fmt[4];	// 有符号16位格式
+	u16		u16_fmt[4];	// 无符号16位格式
+	s32 	s32_fmt[2];	// 有符号32位格式
+	u32 	u32_fmt[2];	// 无符号32位格式
+	float 	f32_fmt[2];	// 单精度浮点格式
+	double 	d64_fmt;	// 双精度浮点格式
+}data_convert_ut;	// 用于吊臂(云台)陀螺仪数据
 
 #endif

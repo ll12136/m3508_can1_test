@@ -11,3 +11,10 @@
 *.scvd
 *.iex
 *.22394
+
+# 构建产物（CMake/ninja 的 build/ 有 60MB+，不进仓库）
+build/
+
+# IDE 与调试器运行时产物
+.idea/
+ozone/runtime/
