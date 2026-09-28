@@ -3,57 +3,11 @@
 #include "app_config.h"
 #include "stm32f4xx_hal.h"
 
-/* M3508/C620 反馈的单圈编码器分辨率为 8192。 */
-#define MOTOR_ENCODER_COUNTS_PER_REV 8192L
-/* 位置外环参数：位置误差换算为期望转速，并限制运动和保持阶段的最高转速。
- * 外接减速组换成 14:1 后总减速比 ≈268.84:1，输出轴比原来慢 2.69 倍，
- * 所以最高转速相应提高：1000 转子rpm ≈ 输出轴 3.7rpm ≈ 22°/s。 */
-#define MOTOR_MAX_TARGET_RPM         1000.0f
-/* 加减速斜率：每个 1 ms 控制周期允许的转速变化量(rpm)，
- * 4.0 即 4000 rpm/s，同时用于斜坡限幅和梯形减速曲线。 */
-#define MOTOR_ACCEL_RPM_PER_TICK        4.0f
-#define MOTOR_DECEL_RPM_PER_TICK        4.0f
-/* ===== 位置外环（角度环）：P + I，输出是期望转速(rpm) =====
- * 必须有积分项：重载/重力下只有 P 的话，只能靠稳态位置误差去换转矩，
- * 表现就是「停不到位 / 太重起不来」。
- * 结构参考 TarsGo MotorController 的串级 PID：角度外环 → 速度内环 → CAN 电流。
- *
- * ⚠ 关键：两个轴的外接减速组不一样（大臂 36行星14:1、小臂 36行星5.2:1），
- *   转子计数 → 输出轴角度的换算系数差了 14/5.2 = 2.69 倍：
- *       大臂 8192 × (3591/187) × 14 / 360 = 6117.7 计数/度
- *       小臂 8192 × (3591/187) × 5.2 / 360 = 2272.3 计数/度
- *   所以位置环的增益、容差、阈值**一律按「输出轴角度」标定**，再用各自的
- *   计数/度换算成计数（见 motor_counts_per_output_deg[] 和 Motor_Init）。
- *   如果照抄同一份「计数」参数，小臂的刚度会只有大臂的 1/2.69，容差却松 2.69 倍，
- *   看起来就像「小臂没有位置环」。
+/*
+ * 所有可调参数（编码器分辨率、位置环/速度环增益、限流、容差、转速、时序…）
+ * 都集中在 Core/Inc/app_config.h 的「第 3 节 电机控制环参数」，
+ * 这里不再重复定义，避免两处不一致。
  */
-#define MOTOR_POSITION_KP_RPM_PER_OUT_DEG   490.0f   /* 大臂 490/6117.7 ≈ 0.080 rpm/计数
-                                                      * 小臂 490/2272.3 ≈ 0.216 rpm/计数 */
-#define MOTOR_POSITION_KI_RPM_PER_OUT_DEG     6.0f   /* 同上，按各自计数/度换算 */
-#define MOTOR_POSITION_INTEGRAL_LIMIT       200.0f
-#define MOTOR_HOLD_MAX_RPM                   30.0f
-/* 到位容差：输出轴千分之一度。80 = 0.080°（大臂 489 计数、小臂 182 计数）。
- * 两级减速箱静摩擦和回差都比较大，容差太小会永远判不到到位、卡在 MOVING 里磨。 */
-#define MOTOR_POSITION_TOLERANCE_MILLIDEG      80L
-#define MOTOR_SETTLE_SPEED_RPM               10.0f
-/* 速度内环参数：1 ms 离散 PI，输出单位为 C620 电流命令值。
- * 增益与限流已按「重载机械臂」重新放大：
- * 原来 KP=1.0、限流 2000(≈2.4A) 对重载根本推不动，M3508/C620 额定 20A(16384)。 */
-#define MOTOR_KP                      8.0f
-#define MOTOR_KI_PER_TICK              0.002f
-#define MOTOR_SPEED_FILTER_ALPHA       0.05f
-#define MOTOR_CURRENT_LIMIT        8000.0f
-#define MOTOR_INTEGRAL_LIMIT       4000.0f
-/* 持续旋转模式专用速度环参数：增益比位置环更大，保证能可靠起转。 */
-#define MOTOR_SPIN_KP                 10.0f
-#define MOTOR_SPIN_KI_PER_TICK         0.005f
-/* 静止且离目标较远时短暂提高启动转矩，检测到起转后自动退出补偿。 */
-#define MOTOR_STARTUP_MIN_CURRENT       3000.0f
-#define MOTOR_STARTUP_MAX_SPEED_RPM        5.0f
-#define MOTOR_STARTUP_MIN_ERROR_MILLIDEG   7L   /* 0.007°：大臂 43 计数、小臂 16 计数 */
-/* 首次反馈后延时启动，并在反馈超过 100 ms 未更新时停机。 */
-#define MOTOR_START_DELAY_MS       5000U
-#define MOTOR_FEEDBACK_TIMEOUT_MS   100U
 
 /* Ozone 中直接添加 motor 即可观察两个电机：motor[0]=大臂，motor[1]=小臂。 */
 volatile MotorControl motor[MOTOR_COUNT];

@@ -3,65 +3,16 @@
 #include "stm32f4xx_hal.h"
 
 /*
- * ===== 1. 接线与行程标定 =====
- * 【已确认】本机三个舵机接在 C 板 PWM 排针最前面三路，也就是
- *   TIM1_CH1 = PE9（第 1 个舵机）
- *   TIM1_CH2 = PE11（第 2 个舵机）
- *   TIM1_CH3 = PE13（第 3 个舵机）
- * 剩下的 TIM1_CH4(PE14) / TIM8_CH1(PC6) / TIM8_CH2(PI6) / TIM8_CH3(PI7)
- * 没人用，但仍然会照常输出中位脉宽（1.5ms），不会乱动，也不影响舵机。
- *
- * 要换接线，只改下面 channel 这一列（SERVO_CH_TIM1_CH1 … SERVO_CH_TIM8_CH3）。
- * 每项 = { 通道, 下限角度, 上限角度, 下限脉宽us, 上限脉宽us }。
+ * 所有可调的东西（接线/行程 servo_config[]、上电初始角度 servo_boot_deg_*、
+ * 每条命令的舵机角度 arm_poses[].servo_deg[]）定义都在 Core/Src/app_config.c。
+ * 本文件只保留两部分：
+ *   1) 指向「上电初始角度」那三个变量的引用表
+ *   2) 驱动逻辑：起振、角度→脉宽换算、平滑输出
  */
-volatile ServoConfig servo_config[APP_SERVO_COUNT] = {
-    { SERVO_CH_TIM1_CH1, 0, 180, 500, 2500 },   /* 舵机 1：PE9  */
-    { SERVO_CH_TIM1_CH2, 0, 180, 500, 2500 },   /* 舵机 2：PE11 */
-    { SERVO_CH_TIM1_CH3, 0, 180, 500, 2500 },   /* 舵机 3：PE13 */
-};
-
-/* ===== 2. 运行状态（Ozone 可直接看/改）===== */
-volatile int16_t servo_target_deg[APP_SERVO_COUNT] = { 90, 90, 90 };
-volatile int16_t servo_output_deg[APP_SERVO_COUNT] = { 90, 90, 90 };
-
-/*
- * ===== 上电初始角度（三个舵机各自，单位：度）=====
- * 上电、还没收到任何串口命令之前，三个舵机就停在这三个角度上。
- * 三个独立的具名全局变量，Ozone 里按名字就能找到、直接改，
- * 改完重新上电（或复位）生效。
- * 默认 90° = 180° 舵机的中位，对应 1.5ms 脉宽。
- */
-volatile int16_t servo_boot_deg_1 = 100;   /* 上电时第 1 个舵机的角度（120） */
-volatile int16_t servo_boot_deg_2 = 0;   /* 上电时第 2 个舵机的角度 */
-volatile int16_t servo_boot_deg_3 = 0;   /* 上电时第 3 个舵机的角度 */
 
 /* 上电初始角度 → 第 N 个舵机 的引用表（顺序就是 servo_config[] 的顺序） */
 static volatile int16_t *const servo_boot_refs[APP_SERVO_COUNT] = {
     &servo_boot_deg_1, &servo_boot_deg_2, &servo_boot_deg_3,
-};
-
-/*
- * ===== 3. 命令动作角度（三个舵机各自转到多少度，单位：度）=====
- * 这三个都是独立的具名全局变量，Ozone 里按名字就能找到、直接改，
- * 改完下一条 0x04 命令生效，不用重新烧录。
- * 现在先给中位 90°，量好机械行程后直接改这三个数。
- */
-volatile int16_t servo_04_deg_1 = 90;   /* 0x04 时第 1 个舵机转到多少度 */
-volatile int16_t servo_04_deg_2 = 90;   /* 0x04 时第 2 个舵机转到多少度 */
-volatile int16_t servo_04_deg_3 = 90;   /* 0x04 时第 3 个舵机转到多少度 */
-
-/*
- * 「命令 → 那三个变量」的引用表。
- * 下面这一行就是 0x04 命令引用的三个变量；命令处理代码只认这张表，
- * 所以改角度不用碰任何逻辑，加命令也只需要在这里加一行。
- * （元素个数必须正好等于 APP_SERVO_COUNT，少了或多了编译会直接报错。）
- */
-typedef struct {
-    volatile int16_t *deg[APP_SERVO_COUNT];
-} ServoActionRef;
-
-static const ServoActionRef servo_action_refs[SERVO_ACTION_COUNT] = {
-    { { &servo_04_deg_1, &servo_04_deg_2, &servo_04_deg_3 } },   /* 0x04 */
 };
 
 /* PWM 通道 → (定时器, 通道号) 的映射，和 ServoChannel 的顺序一一对应 */
@@ -165,19 +116,6 @@ void Servo_SetTargetDeg(uint8_t index, int16_t deg)
 int16_t Servo_GetTargetDeg(uint8_t index)
 {
     return (index < APP_SERVO_COUNT) ? servo_target_deg[index] : 0;
-}
-
-bool Servo_ApplyAction(uint8_t action_index)
-{
-    if (action_index >= SERVO_ACTION_COUNT) {
-        return false;
-    }
-    /* 只是把那三个角度变量「引用」过来当目标；平滑输出交给 1ms 的
-     * Servo_ControlTick1ms()，所以这个函数可以安全地在串口接收中断里调用。 */
-    for (uint8_t i = 0U; i < APP_SERVO_COUNT; i++) {
-        Servo_SetTargetDeg(i, *servo_action_refs[action_index].deg[i]);
-    }
-    return true;
 }
 
 void Servo_Init(void)

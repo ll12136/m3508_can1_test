@@ -10,52 +10,13 @@
 #include "arm_system.h"
 
 /*
- * ===== 运动模式（四选一）=====
- *   MOTOR_MODE_ARM  (3)：串口命令驱动三个姿态（当前使用）
- *                        0x01 待机 / 0x02 竖直(大臂80°) / 0x03 夹取(大臂120°)
- *                        两轴动作时序见 arm_system.c
- *   MOTOR_MODE_SPIN (1)：持续单向旋转，一直转不停
- *   MOTOR_MODE_STEP (2)：以当前位置为基准，朝「正方向」转指定角度后保持
- *   MOTOR_MODE_POS  (0)：转到指定编码器值的绝对定位
+ * 运行模式 MOTOR_MODE（ARM / SPIN / STEP / POS）
+ * 以及各模式自己的调参变量（motor_spin_rpm / motor_step_degrees /
+ * motor_target_encoder / motor_turn_count）都搬到调参文件里了：
+ *   常量与开关 -> Core/Inc/app_config.h  第 0 节
+ *   变量与初值 -> Core/Src/app_config.c
+ * 本文件只负责按选中的模式跑主循环。
  */
-#define MOTOR_MODE_SPIN 1
-#define MOTOR_MODE_STEP 2
-#define MOTOR_MODE_POS  0
-#define MOTOR_MODE_ARM  3
-#define MOTOR_MODE      MOTOR_MODE_ARM
-
-/*
- * 方向标定 MOTOR_DIRECTION_SIGN 和
- * 转子计数↔输出轴角度换算 MOTOR_COUNTS_PER_OUTPUT_DEG
- * 已统一放到 Core/Inc/app_config.h
- * （arm_system.c 的姿态表也要用同一套标定，不能各写一份）。
- */
-
-#if MOTOR_MODE == MOTOR_MODE_SPIN
-/*
- * 持续旋转的目标转子转速(rpm)：正数 = 正方向，负数 = 反方向，0 = 停。
- * M3508 减速比约 19.2:1，输出轴转速 ≈ 该值 / 19.2。
- */
-volatile int16_t motor_spin_rpm = MOTOR_DIRECTION_SIGN * 3000;
-#elif MOTOR_MODE == MOTOR_MODE_STEP
-/*
- * 相对当前位置、朝「正方向」转过的输出轴角度（单位：度）。
- * 正数 = 正方向（已按 MOTOR_DIRECTION_SIGN 修正），负数 = 反方向。
- * 例：90 表示从当前位置正转 90 度，然后停住并保持。
- */
-volatile int32_t motor_step_degrees = 90;
-#elif MOTOR_MODE == MOTOR_MODE_POS
-/*
- * 单电机自动定位仅需修改下面两个变量：
- * - motor_target_encoder: 目标单圈编码器值，范围 0~8191。
- * - motor_turn_count: 沿编码器递增方向第几次到达该值，范围 1~65535。
- */
-volatile uint16_t motor_target_encoder = 8100U;
-volatile uint16_t motor_turn_count = 10U;
-#else
-/* MOTOR_MODE_ARM：三个姿态由 USART1 单字节命令决定，姿态表见
- * Core/Src/arm_system.c 的 arm_poses[]，这里不需要启动目标。 */
-#endif
 
 static void SystemClock_Config(void);
 static void StatusLed_Update(uint32_t now_ms);

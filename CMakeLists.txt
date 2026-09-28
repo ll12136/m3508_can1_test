@@ -8,6 +8,7 @@ set(COMMON_FLAGS ${CPU_FLAGS} -ffunction-sections -fdata-sections -Wall -Wextra 
 
 set(SOURCES
     Core/Src/app_main.c
+    Core/Src/app_config.c
     Core/Src/can_port.c
     Core/Src/motor_control.c
     Core/Src/arm_system.c
@@ -59,6 +60,7 @@ target_compile_options(${PROJECT_NAME}.elf PRIVATE ${CPU_FLAGS} -ffunction-secti
 
 set(APP_SOURCES
     Core/Src/app_main.c
+    Core/Src/app_config.c
     Core/Src/can_port.c
     Core/Src/motor_control.c
     Core/Src/arm_system.c

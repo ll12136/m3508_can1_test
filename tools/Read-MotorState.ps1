@@ -52,7 +52,6 @@ if (Test-Path $elf) {
     }
 }
 foreach ($needed in 'motor', 'arm_system', 'arm_first_axis_mode', 'arm_poses',
-                   'servo_04_deg_1', 'servo_04_deg_2', 'servo_04_deg_3',
                    'servo_boot_deg_1', 'servo_boot_deg_2', 'servo_boot_deg_3',
                    'servo_target_deg', 'servo_output_deg') {
     if (-not $sym.ContainsKey($needed)) { throw "ELF 里找不到符号 $needed（先跑 tools\Build-AgentFirmware.ps1）" }
@@ -61,16 +60,13 @@ $MOTOR_BASE  = $sym['motor']
 $SYSTEM_BASE = $sym['arm_system']
 $MODE_BASE   = $sym['arm_first_axis_mode']
 $POSES_BASE  = $sym['arm_poses']
-$POSE_COUNT  = 3            # ARM_POSE_COUNT
-$POSE_SIZE   = 12           # sizeof(ArmPose) = int16 + int16 + uint8 + 对齐 + int16[3]
+$POSE_COUNT  = 4            # ARM_POSE_COUNT：0x01/0x02/0x03/0x04
+$POSE_SIZE   = 12           # sizeof(ArmPose) = int16+int16+u8(先动)+u8(后动)+int16[3]
 
 # 舵机相关的几个符号（各自独立命名，见 servo_control.c）。
 # 它们可能被链接器排得前后不一，所以不假设顺序：取最小/最大地址，
 # 一次性 mdw 把整段读回来，再按各自相对偏移取值。
 $SERVO_FIELDS = @(
-    @{ name = 'servo_04_deg_1';    addr = $sym['servo_04_deg_1'];    size = 2; el = 'int16' }
-    @{ name = 'servo_04_deg_2';    addr = $sym['servo_04_deg_2'];    size = 2; el = 'int16' }
-    @{ name = 'servo_04_deg_3';    addr = $sym['servo_04_deg_3'];    size = 2; el = 'int16' }
     @{ name = 'servo_boot_deg_1';  addr = $sym['servo_boot_deg_1'];  size = 2; el = 'int16' }
     @{ name = 'servo_boot_deg_2';  addr = $sym['servo_boot_deg_2'];  size = 2; el = 'int16' }
     @{ name = 'servo_boot_deg_3';  addr = $sym['servo_boot_deg_3'];  size = 2; el = 'int16' }
@@ -140,6 +136,16 @@ function I16 ($b, $o) { [BitConverter]::ToInt16($b, $o) }
 function I32 ($b, $o) { [BitConverter]::ToInt32($b, $o) }
 function F32 ($b, $o) { [BitConverter]::ToSingle($b, $o) }
 
+# 轴编号 → 名字（0=大臂 ID1，1=小臂 ID2，255=无）
+function Axis-Name([int]$v) {
+    switch ($v) {
+        0       { return '大臂 ID1' }
+        1       { return '小臂 ID2' }
+        255     { return '（无）' }
+        default { return "非法值$v" }
+    }
+}
+
 $client = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $Port)
 [void](Invoke-Ocd $client 'echo off')
 
@@ -181,37 +187,40 @@ try {
 
         $astate = U8 $arm 0
         $astep  = U8 $arm 1
-        Write-Host ("  arm_system: state={0} seq={1} 当前命令={2} 待执行={3} target_pose={4} first_axis={5}" -f `
+        Write-Host ("  arm_system: state={0} seq={1} 当前命令={2} 待执行={3} target_pose={4} 先动={5} 后动={6}" -f `
             $(if ($astate -lt $ARM_STATE_NAMES.Count) { $ARM_STATE_NAMES[$astate] } else { "?$astate" }), `
             $(if ($astep -lt $SEQ_NAMES.Count) { $SEQ_NAMES[$astep] } else { "?$astep" }), `
-            (U8 $arm 2), (U8 $arm 3), (U8 $arm 4), (U8 $arm 5))
+            (U8 $arm 2), (U8 $arm 3), (U8 $arm 4), `
+            $(Axis-Name (U8 $arm 5)), $(Axis-Name (U8 $arm 25)))
         Write-Host ("              已接受命令={0} 忽略字节={1} 命令待处理={2} 自检通过={3} fault={4}" -f `
             (I32 $arm 8), (I32 $arm 12), (U8 $arm 16), (U8 $arm 17), (I32 $arm 20)) `
             -ForegroundColor $(if ((I32 $arm 8) -eq 0) { 'Yellow' } else { 'Gray' })
         Write-Host ("              本次不动舵机(skip_pose_servos)={0}" -f (U8 $arm 24))
         Write-Host ("  先动轴开关 arm_first_axis_mode={0} ({1})" -f $mode, `
-            $(switch ($mode) { 1 { '强制大臂先动' } 2 { '强制小臂先动' } default { 'AUTO：按姿态表里的设置' } }))
+            $(switch ($mode) { 1 { '强制大臂先动' } 2 { '强制小臂先动' } default { 'AUTO：按命令表里的先动/后动' } }))
 
-        Write-Host '  姿态表 arm_poses[]（角度单位：度，相对上电位置）:'
+        Write-Host '  ★ 命令总表 arm_poses[]（角度单位：度，相对该轴的上电位置）:'
+        Write-Host '     命令    大臂°     小臂°     先动         后动         舵机 1/2/3°'
         for ($p = 0; $p -lt $POSE_COUNT; $p++) {
             $o = $p * $POSE_SIZE
+            $armDeg  = I16 $poses $o
+            $foreDeg = I16 $poses ($o + 2)
             $fa = U8 $poses ($o + 4)
-            $sv = (0..2 | ForEach-Object { I16 $poses ($o + 6 + $_ * 2) }) -join ', '
-            Write-Host ("     0x{0:x2}: 大臂 {1,4}°  小臂 {2,4}°   先动轴={3,-11}  舵机=[{4}]" -f `
-                ($p + 1), (I16 $poses $o), (I16 $poses ($o + 2)), `
-                $(if ($fa -eq 0) { '大臂 ID1' } elseif ($fa -eq 1) { '小臂 ID2' } else { "非法值$fa" }), $sv)
+            $sa = U8 $poses ($o + 5)
+            $sv = (0..2 | ForEach-Object { I16 $poses ($o + 6 + $_ * 2) }) -join '/'
+            $armTxt  = if ($armDeg  -eq -32768) { '   不动' } else { '{0,7}' -f $armDeg }
+            $foreTxt = if ($foreDeg -eq -32768) { '   不动' } else { '{0,7}' -f $foreDeg }
+            $faTxt   = if ($armDeg  -eq -32768) { '（只动舵机）' } else { Axis-Name $fa }
+            Write-Host ("     0x{0:x2}   {1}  {2}    {3,-12} {4,-12} {5}" -f `
+                ($p + 1), $armTxt, $foreTxt, $faTxt, (Axis-Name $sa), $sv)
         }
 
-        Write-Host '  舵机变量（单位：度）:'
-        Write-Host '     [命令 0x04 引用]   [上电初始角度]'
+        Write-Host '  上电初始角度 / 当前舵机状态（单位：度）:'
         for ($k = 0; $k -lt 3; $k++) {
-            $a = $SERVO_FIELDS[$k]
-            $b = $SERVO_FIELDS[$k + 3]
-            Write-Host ("     {0,-18} = {1,4}°    {2,-18} = {3,4}°" -f `
-                $a.name, (I16 $servoBytes ([int]($a.addr - $SERVO_LOW))), `
-                $b.name, (I16 $servoBytes ([int]($b.addr - $SERVO_LOW))))
+            $f = $SERVO_FIELDS[$k]
+            Write-Host ("     {0} = {1,4}°" -f $f.name, (I16 $servoBytes ([int]($f.addr - $SERVO_LOW))))
         }
-        foreach ($f in ($SERVO_FIELDS | Select-Object -Skip 6)) {
+        foreach ($f in ($SERVO_FIELDS | Select-Object -Skip 3)) {
             $o = [int]($f.addr - $SERVO_LOW)
             $vals = (0..2 | ForEach-Object { I16 $servoBytes ($o + $_ * 2) }) -join ', '
             Write-Host ("     {0,-18} = [{1}]" -f $f.name, $vals)

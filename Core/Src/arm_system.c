@@ -8,31 +8,12 @@
 #define ARM_AXIS_FOREARM MOTOR_INDEX_FOREARM
 
 /*
- * ===== 姿态表（唯一要改的地方）=====
- * 一条姿态 = 大臂角度 + 小臂角度 + 先动哪个轴 + 三个舵机各自的角度。
- * 角度单位都是「度」，正数 = 标定的正方向，基准是各自上电时的位置。
- *
- *   0x01 待机
- *   0x02 竖直
- *   0x03 夹取
- *
- * 度 → 编码器计数的换算（含两个轴不同的 14:1 / 5.2:1）在下面的 axis_offset()
- * 里统一做，这里不掺任何计数。
- * 舵机那三个角度会被原样交给 servo_control，由它做行程限幅和脉宽换算。
+ * 姿态表 arm_poses[] 和先动轴覆盖开关 arm_first_axis_mode 都搬到
+ * Core/Src/app_config.c 里了（调参统一放那儿），这里只做引用。
+ * 本文件负责的是「时序」：谁先动、到位后动另一个。
  */
-volatile ArmPose arm_poses[ARM_POSE_COUNT] = {
-    /* 大臂°  小臂°  先动轴                 三个舵机角度°          命令 */
-    {   0,     0,   MOTOR_INDEX_ARM,     { 30,  10,  30 } },   /* 0x01 待机 */
-    {  80,    90,   MOTOR_INDEX_FOREARM, { 60,  90,  90 } },   /* 0x02 竖直 */
-    { 120,   120,   MOTOR_INDEX_ARM,     { 90,  90,  90 } },   /* 0x03 夹取 */
-};
 
 volatile ArmSystem arm_system;
-
-/*
- * 全局覆盖开关，见 arm_system.h。默认 AUTO = 按上面每个姿态自己的设置走。
- */
-volatile uint8_t arm_first_axis_mode = ARM_FIRST_AXIS_AUTO;
 
 /* 自检：只验证命令解析逻辑（0x01~ARM_POSE_COUNT 接受，其余忽略） */
 static bool run_command_self_test(void)
@@ -68,32 +49,58 @@ static int32_t axis_offset(uint8_t axis, const volatile ArmPose *pose)
     return ARM_FOREARM_OFFSET_FROM_DEG(pose->forearm_deg);
 }
 
-static uint8_t axis_second(uint8_t first)
+/* 取某个轴在这条命令里的目标角度；ARM_ANGLE_KEEP 表示「这条不动这个轴」 */
+static int16_t axis_deg(uint8_t axis, const volatile ArmPose *pose)
 {
-    return (first == ARM_AXIS_ARM) ? ARM_AXIS_FOREARM : ARM_AXIS_ARM;
+    return (axis == ARM_AXIS_ARM) ? pose->arm_deg : pose->forearm_deg;
+}
+
+static bool axis_moves(uint8_t axis, const volatile ArmPose *pose)
+{
+    return axis_deg(axis, pose) != ARM_ANGLE_KEEP;
 }
 
 /*
- * 决定本次动作由哪个轴先动：
- *   1) 全局覆盖开关非 0 时，优先听它的（临时试验用）；
- *   2) 否则完全由姿态表里的 first_axis 决定 —— 代码里不再有「0x01 就小臂先」
- *      这类写死的规则，想改顺序只改表。
+ * 决定本次动作的顺序，读的是表里**两列**：first_axis（先动）和 second_axis（后动）。
+ *   - 两个轴都要动时，全局覆盖开关 arm_first_axis_mode 非 0 才优先听它的（临时试验用）
+ *   - 表里填了「这条不动的轴」或者填了非法值 -> 当作 ARM_AXIS_NONE
+ *   - 只写了后动轴、没写先动轴 -> 把它提到先动
+ * 所以代码里没有任何「0x01 就小臂先」这类写死的规则，改顺序只改表。
  */
-static uint8_t resolve_first_axis(uint8_t command)
+static void resolve_axis_order(const volatile ArmPose *pose,
+                               uint8_t *first, uint8_t *second)
 {
-    if (arm_first_axis_mode == (uint8_t)ARM_FIRST_AXIS_ARM) {
-        return ARM_AXIS_ARM;
-    }
-    if (arm_first_axis_mode == (uint8_t)ARM_FIRST_AXIS_FOREARM) {
-        return ARM_AXIS_FOREARM;
+    uint8_t f = pose->first_axis;
+    uint8_t s = pose->second_axis;
+
+    const bool arm_moves = axis_moves(ARM_AXIS_ARM, pose);
+    const bool forearm_moves = axis_moves(ARM_AXIS_FOREARM, pose);
+
+    if (arm_moves && forearm_moves) {
+        if (arm_first_axis_mode == (uint8_t)ARM_FIRST_AXIS_ARM) {
+            f = ARM_AXIS_ARM;
+            s = ARM_AXIS_FOREARM;
+        } else if (arm_first_axis_mode == (uint8_t)ARM_FIRST_AXIS_FOREARM) {
+            f = ARM_AXIS_FOREARM;
+            s = ARM_AXIS_ARM;
+        }
     }
 
-    const uint8_t configured = arm_poses[command - 1U].first_axis;
-    if (configured == ARM_AXIS_ARM || configured == ARM_AXIS_FOREARM) {
-        return configured;
+    /* 填的轴必须「这条确实要动」，否则当没填 */
+    if ((f != ARM_AXIS_ARM && f != ARM_AXIS_FOREARM) || !axis_moves(f, pose)) {
+        f = ARM_AXIS_NONE;
     }
-    /* 表里填了非法值时的安全兜底：大臂先动 */
-    return ARM_AXIS_ARM;
+    if ((s != ARM_AXIS_ARM && s != ARM_AXIS_FOREARM) || !axis_moves(s, pose) || s == f) {
+        s = ARM_AXIS_NONE;
+    }
+    /* 只写了后动轴：把它提到先动，避免这条命令什么都不做 */
+    if (f == ARM_AXIS_NONE && s != ARM_AXIS_NONE) {
+        f = s;
+        s = ARM_AXIS_NONE;
+    }
+
+    *first = f;
+    *second = s;
 }
 
 /*
@@ -136,27 +143,15 @@ void ArmSystem_OnCommandByte(uint8_t command)
         return;
     }
 
-    /* ---- 姿态命令：0x01 ~ 0x0N（N = ARM_POSE_COUNT），交给时序状态机 ---- */
+    /* ---- 命令 0x01 ~ 0x0N（N = ARM_POSE_COUNT），交给时序状态机 ----
+     * 每条命令要动哪些轴、什么顺序、三个舵机去多少度，全在 arm_poses[] 表里。
+     * 例如 0x04 那行把两个轴都填成 ARM_ANGLE_KEEP，就是"只动舵机"。 */
     if (command >= 0x01U && command <= (uint8_t)ARM_POSE_COUNT) {
         arm_system.pending_command = command;
         arm_system.command_pending = true;
         arm_system.accepted_commands++;
         return;
     }
-
-#if APP_SERVO_ENABLED
-    /* ---- 舵机动作命令：从 SERVO_ACTION_FIRST_COMMAND 起，一条对应动作表一行 ----
-     * 舵机不参与大臂/小臂的先后顺序，所以这里直接把目标角度套上去就结束。 */
-    if (command >= SERVO_ACTION_FIRST_COMMAND &&
-        command < (uint8_t)(SERVO_ACTION_FIRST_COMMAND + SERVO_ACTION_COUNT)) {
-        if (Servo_ApplyAction((uint8_t)(command - SERVO_ACTION_FIRST_COMMAND))) {
-            arm_system.accepted_commands++;
-        } else {
-            arm_system.ignored_bytes++;
-        }
-        return;
-    }
-#endif
 
     /* ---- 其余字节一律忽略并计数，方便排查发错格式 ---- */
     arm_system.ignored_bytes++;
@@ -183,38 +178,60 @@ void ArmSystem_ControlTick1ms(void)
 
     switch (arm_system.sequence_step) {
     case ARM_SEQ_IDLE:
-
+        /*
+         * 有新命令、且两个轴都能接受新目标时才开始本次动作。
+         * 动作进行中收到的新命令会一直排队，以最后收到的那条为准。
+         */
         if (arm_system.command_pending &&
             Motor_CanSetRelativeTarget(ARM_AXIS_ARM) &&
             Motor_CanSetRelativeTarget(ARM_AXIS_FOREARM)) {
             const uint8_t command = arm_system.pending_command;
             const volatile ArmPose *pose = &arm_poses[command - 1U];
-            /* 先动哪个轴：全局覆盖开关优先，否则用姿态表里的 first_axis */
-            const uint8_t first = resolve_first_axis(command);
-            if (Motor_SetRelativeTarget(first, axis_offset(first, pose))) {
-                /* 这条姿态自带的三个舵机角度，跟着动作一起下发。
-                 * 例外：开机自动排的那次 0x01 不动舵机，让上电姿态保持住。 */
+            uint8_t first = ARM_AXIS_NONE;
+            uint8_t second = ARM_AXIS_NONE;
+            /* 先动/后动完全按表里两列来（两个轴都动时才受全局覆盖开关影响） */
+            resolve_axis_order(pose, &first, &second);
+
+            arm_system.current_command = command;
+            arm_system.target_pose = command;
+            arm_system.command_pending = false;
+            arm_system.first_axis = first;
+            arm_system.second_axis = second;
+
+            if (first == ARM_AXIS_NONE) {
+                /* 这条不动大臂小臂（例如 0x04 只动舵机）：套完舵机就结束 */
                 if (!arm_system.skip_pose_servos) {
                     apply_pose_servos(pose);
                 }
                 arm_system.skip_pose_servos = false;
-                arm_system.first_axis = first;
-                arm_system.current_command = command;
-                arm_system.target_pose = command;
-                arm_system.command_pending = false;
-                arm_system.sequence_step = ARM_SEQ_FIRST_MOVING;
-            } else {
-                ArmSystem_FaultStop(3U);
+                arm_system.sequence_step = ARM_SEQ_IDLE;
+                break;
             }
+
+            if (!Motor_SetRelativeTarget(first, axis_offset(first, pose))) {
+                ArmSystem_FaultStop(3U);
+                break;
+            }
+            /* 这条命令自带的三个舵机角度，跟着动作一起下发。
+             * 例外：开机自动排的那次 0x01 不动舵机，让上电姿态保持住。 */
+            if (!arm_system.skip_pose_servos) {
+                apply_pose_servos(pose);
+            }
+            arm_system.skip_pose_servos = false;
+            arm_system.sequence_step = ARM_SEQ_FIRST_MOVING;
         }
         break;
 
     case ARM_SEQ_FIRST_MOVING:
-        /* 第一轴到位后，再下发第二轴 */
+        /* 第一轴到位后：有第二轴就下发，没有就整条命令完成 */
         if (motor[arm_system.first_axis].position_reached) {
-            const uint8_t second = axis_second(arm_system.first_axis);
+            if (arm_system.second_axis == ARM_AXIS_NONE) {
+                arm_system.sequence_step = ARM_SEQ_IDLE;
+                break;
+            }
             const volatile ArmPose *pose = &arm_poses[arm_system.current_command - 1U];
-            if (Motor_SetRelativeTarget(second, axis_offset(second, pose))) {
+            if (Motor_SetRelativeTarget(arm_system.second_axis,
+                                        axis_offset(arm_system.second_axis, pose))) {
                 arm_system.sequence_step = ARM_SEQ_SECOND_MOVING;
             } else {
                 ArmSystem_FaultStop(3U);
@@ -224,7 +241,7 @@ void ArmSystem_ControlTick1ms(void)
 
     case ARM_SEQ_SECOND_MOVING:
         /* 第二轴也到位 → 本次动作完成 */
-        if (motor[axis_second(arm_system.first_axis)].position_reached) {
+        if (motor[arm_system.second_axis].position_reached) {
             arm_system.sequence_step = ARM_SEQ_IDLE;
         }
         break;

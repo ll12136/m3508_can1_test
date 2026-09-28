@@ -4,6 +4,31 @@
 
 主要工作为将官方使用的1.18.0版CubeMX固件使用1.25.0版固件改写，改写了已经弃用的一些函数和宏，仍使用中断接收。
 
+## ★ 调参入口（先看这里）
+
+整个工程要调的东西全部集中在**同名的一对文件**里，其它 `.c` 不用翻：
+
+| 文件 | 放什么 |
+|---|---|
+| `Core/Inc/app_config.h` | 所有**常量**：运行模式、电机方向与减速比、位置环/速度环增益、限流、到位容差、舵机频率/脉宽/平滑速度 |
+| `Core/Src/app_config.c` | 所有**表和变量（初值）**：上电舵机初始位置 `servo_boot_deg_*`、**命令总表 `arm_poses[]`**（0x01~0x04 每条的大臂/小臂角度、先动/后动、三个舵机角度）、舵机接线与行程 `servo_config[]`、`arm_first_axis_mode` |
+
+**命令总表**一条命令一行，四个命令一眼看完：
+
+```c
+/*  大臂°           小臂°           先动轴               后动轴                 舵机 1/2/3°        命令 */
+{      0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {30, 10, 30} },  /* 0x01 待机 */
+{     80,           90,      MOTOR_INDEX_FOREARM, MOTOR_INDEX_ARM,     {60, 90, 90} },  /* 0x02 竖直 */
+{    120,          120,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {90, 90, 90} },  /* 0x03 夹取 */
+{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {90, 90, 90} },  /* 0x04 只动舵机 */
+```
+
+（`ARM_ANGLE_KEEP` = 这条不动这个轴；`ARM_AXIS_NONE` = 没有这个轴。）
+
+- `.h` 里的常量改完**要重新编译烧录**。
+- `.c` 里的表和变量都在 RAM 里、都是 `volatile`，可以在 **Ozone 里在线改**（改完发一次对应命令生效；上电初始角度按一下板子复位生效）。
+- 下面「电机方向标定」一节里写的路径已经过时：`MOTOR_DIRECTION_SIGN` 现在在 `Core/Inc/app_config.h` 的第 2 节。
+
 # 参考资料
 Robomaster C板： https://www.robomaster.com/zh-CN/products/components/general/development-board-type-c#downloads  
 

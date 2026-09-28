@@ -28,6 +28,7 @@ New-Item -ItemType Directory -Force -Path $objdir | Out-Null
 # 应用层源码：严格要求零警告
 $appSources = @(
     'Core/Src/app_main.c'
+    'Core/Src/app_config.c'
     'Core/Src/can_port.c'
     'Core/Src/motor_control.c'
     'Core/Src/arm_system.c'
