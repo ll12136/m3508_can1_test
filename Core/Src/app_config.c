@@ -17,6 +17,7 @@ volatile int16_t servo_boot_deg_3 = 0;     /* 上电时第 3 个舵机（PE13）
  *   0x02 竖直   ：大臂 80°、小臂 90°，小臂先动、大臂后动，舵机 60/90/90
  *   0x03 夹取   ：大臂 120°、小臂 120°，大臂先动、小臂后动，舵机 90/90/90
  *   0x04        ：不动大臂小臂，只把三个舵机转到 90/90/90
+ *   0x05        ：不动大臂小臂，只把三个舵机转到 90/90/90   ← ⚠ 角度待填
  * ========================================================================== */
 volatile ArmPose arm_poses[ARM_POSE_COUNT] = {
     /* 大臂°          小臂°          先动轴               后动轴                 舵机 1/2/3°        命令 */
@@ -24,6 +25,7 @@ volatile ArmPose arm_poses[ARM_POSE_COUNT] = {
  { 90,           120,      MOTOR_INDEX_FOREARM, MOTOR_INDEX_ARM,     {150,0, 0} },  /* 0x02 竖直 */
  { 120,          90,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, { 150, 0, 0 } },  /* 0x03 夹取 */
  { ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       { 90,  90,  90 } },  /* 0x04 只动舵机 */
+ { ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       { 90,  90,  90 } },  /* 0x05 只动舵机（角度待填） */
 };
 
 /*

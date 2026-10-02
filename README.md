@@ -11,9 +11,9 @@
 | 文件 | 放什么 |
 |---|---|
 | `Core/Inc/app_config.h` | 所有**常量**：运行模式、电机方向与减速比、位置环/速度环增益、限流、到位容差、舵机频率/脉宽/平滑速度 |
-| `Core/Src/app_config.c` | 所有**表和变量（初值）**：上电舵机初始位置 `servo_boot_deg_*`、**命令总表 `arm_poses[]`**（0x01~0x04 每条的大臂/小臂角度、先动/后动、三个舵机角度）、舵机接线与行程 `servo_config[]`、`arm_first_axis_mode` |
+| `Core/Src/app_config.c` | 所有**表和变量（初值）**：上电舵机初始位置 `servo_boot_deg_*`、**命令总表 `arm_poses[]`**（0x01~0x05 每条的大臂/小臂角度、先动/后动、三个舵机角度）、舵机接线与行程 `servo_config[]`、`arm_first_axis_mode` |
 
-**命令总表**一条命令一行，四个命令一眼看完：
+**命令总表**一条命令一行，五条命令一眼看完：
 
 ```c
 /*  大臂°           小臂°           先动轴               后动轴                 舵机 1/2/3°        命令 */
@@ -21,9 +21,13 @@
 {     80,           90,      MOTOR_INDEX_FOREARM, MOTOR_INDEX_ARM,     {60, 90, 90} },  /* 0x02 竖直 */
 {    120,          120,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {90, 90, 90} },  /* 0x03 夹取 */
 { ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {90, 90, 90} },  /* 0x04 只动舵机 */
+{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {90, 90, 90} },  /* 0x05 只动舵机 */
 ```
 
 （`ARM_ANGLE_KEEP` = 这条不动这个轴；`ARM_AXIS_NONE` = 没有这个轴。）
+
+每条命令**执行完**（轴到位 + 舵机转到位）会往命令串口回一个「任务完成」字节，
+默认 `0x66`，改 `app_config.h` 第 1 节的 `APP_DONE_REPORT_BYTE` 即可。
 
 - `.h` 里的常量改完**要重新编译烧录**。
 - `.c` 里的表和变量都在 RAM 里、都是 `volatile`，可以在 **Ozone 里在线改**（改完发一次对应命令生效；上电初始角度按一下板子复位生效）。

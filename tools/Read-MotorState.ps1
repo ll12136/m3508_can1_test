@@ -60,7 +60,7 @@ $MOTOR_BASE  = $sym['motor']
 $SYSTEM_BASE = $sym['arm_system']
 $MODE_BASE   = $sym['arm_first_axis_mode']
 $POSES_BASE  = $sym['arm_poses']
-$POSE_COUNT  = 4            # ARM_POSE_COUNT：0x01/0x02/0x03/0x04
+$POSE_COUNT  = 5            # ARM_POSE_COUNT：0x01/0x02/0x03/0x04/0x05
 $POSE_SIZE   = 12           # sizeof(ArmPose) = int16+int16+u8(先动)+u8(后动)+int16[3]
 
 # 舵机相关的几个符号（各自独立命名，见 servo_control.c）。
