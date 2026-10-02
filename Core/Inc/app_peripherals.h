@@ -14,6 +14,13 @@ void AppPeripherals_Init(void);
 void AppPeripherals_StartReception(void);
 
 /*
+ * 往「命令串口」（由 APP_COMMAND_UART 选定的那个）回一个字节。
+ * 用于「任务完成应答」这类主机需要知道的反馈。
+ * 阻塞发送：115200 下 1 个字节约 87us，只在命令完成时调用一次，不影响 1ms 节拍。
+ */
+void AppPeripherals_SendCommandByte(uint8_t byte);
+
+/*
  * X42 小臂用的串口：命令输入占了哪个串口，小臂就自动用另一个。
  * 当前 APP_COMMAND_UART = 6（命令在 USART6），所以小臂走 USART1：
  *   C 板 PA9 (USART1_TX) → X42 RX

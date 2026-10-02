@@ -25,7 +25,7 @@ param(
 )
 
 $MOTOR_SIZE  = 112          # sizeof(MotorControl)
-$SYSTEM_SIZE = 28           # sizeof(ArmSystem)（末尾是 skip_pose_servos，前面偏移不变）
+$SYSTEM_SIZE = 28           # sizeof(ArmSystem)（末尾追加字段不影响前面偏移）
 
 # 变量地址每次都从 ELF 里查，避免改了代码以后地址变了还在读旧地址。
 $nm  = 'D:\CLT\STM32CubeCLT_1.18.0\GNU-tools-for-STM32\bin\arm-none-eabi-nm.exe'
@@ -81,7 +81,7 @@ $MOTOR_STATE_NAMES = @(
     'SPIN', 'MOVING', 'HOLDING', 'FAULT'
 )
 $ARM_STATE_NAMES = @('BOOT', 'WAIT_FEEDBACK', 'MOVING', 'HOLDING', 'FAULT')
-$SEQ_NAMES       = @('IDLE', 'FIRST_MOVING', 'SECOND_MOVING')
+$SEQ_NAMES       = @('IDLE', 'FIRST_MOVING', 'SECOND_MOVING', 'SETTLING(等舵机)')
 
 function Invoke-Ocd {
     param([System.Net.Sockets.TcpClient]$Client, [string]$Command)
@@ -195,7 +195,7 @@ try {
         Write-Host ("              已接受命令={0} 忽略字节={1} 命令待处理={2} 自检通过={3} fault={4}" -f `
             (I32 $arm 8), (I32 $arm 12), (U8 $arm 16), (U8 $arm 17), (I32 $arm 20)) `
             -ForegroundColor $(if ((I32 $arm 8) -eq 0) { 'Yellow' } else { 'Gray' })
-        Write-Host ("              本次不动舵机(skip_pose_servos)={0}" -f (U8 $arm 24))
+        Write-Host ("              本次不动舵机={0}  本次不回应答={1}" -f (U8 $arm 24), (U8 $arm 26))
         Write-Host ("  先动轴开关 arm_first_axis_mode={0} ({1})" -f $mode, `
             $(switch ($mode) { 1 { '强制大臂先动' } 2 { '强制小臂先动' } default { 'AUTO：按命令表里的先动/后动' } }))
 

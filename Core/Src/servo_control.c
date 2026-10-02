@@ -118,6 +118,16 @@ int16_t Servo_GetTargetDeg(uint8_t index)
     return (index < APP_SERVO_COUNT) ? servo_target_deg[index] : 0;
 }
 
+bool Servo_AllSettled(void)
+{
+    for (uint8_t i = 0U; i < APP_SERVO_COUNT; i++) {
+        if (servo_output_millideg[i] != (int32_t)servo_target_deg[i] * 1000) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void Servo_Init(void)
 {
     /*

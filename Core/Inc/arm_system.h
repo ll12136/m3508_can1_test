@@ -26,7 +26,8 @@ typedef enum {
 typedef enum {
     ARM_SEQ_IDLE = 0,       /* 空闲，等新命令 */
     ARM_SEQ_FIRST_MOVING,   /* 第一轴已下发，等它到位 */
-    ARM_SEQ_SECOND_MOVING   /* 第二轴已下发，等它到位 */
+    ARM_SEQ_SECOND_MOVING,  /* 第二轴已下发，等它到位 */
+    ARM_SEQ_SETTLING        /* 该动的轴都到位了，最后等舵机也转到位再算完成 */
 } ArmSequenceStep;
 
 typedef struct {
@@ -49,6 +50,9 @@ typedef struct {
     /* 本次动作「后动」的轴（ARM_AXIS_NONE = 这条只动一个轴，或只动舵机）。
      * 「先动」的轴就是上面的 first_axis。 */
     volatile uint8_t second_axis;
+    /* 上电时置 true：开机自动排的那次动作完成后**不往串口回应答**
+     * （主机根本没发过这条命令）。收到串口命令后这个标志就清掉。 */
+    volatile bool skip_done_report;
 } ArmSystem;
 
 extern volatile ArmSystem arm_system;

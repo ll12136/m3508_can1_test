@@ -81,6 +81,19 @@ void AppPeripherals_Init(void)
 #endif
 }
 
+void AppPeripherals_SendCommandByte(uint8_t byte)
+{
+    /*
+     * 用阻塞发送，超时给 5ms 兜底（正常 115200 下 1 个字节约 87us 就发完了）。
+     * 只在「一条命令执行完成」时调用一次，不会拖慢 1ms 控制节拍。
+     */
+#if APP_COMMAND_UART == 6
+    (void)HAL_UART_Transmit(&huart6, &byte, 1U, 5U);
+#else
+    (void)HAL_UART_Transmit(&huart1, &byte, 1U, 5U);
+#endif
+}
+
 void AppPeripherals_StartReception(void)
 {
 #if APP_COMMAND_UART == 6

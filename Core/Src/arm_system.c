@@ -2,6 +2,7 @@
 #include "app_config.h"
 #include "motor_control.h"
 #include "servo_control.h"
+#include "app_peripherals.h"   /* 任务完成应答要往串口回字节 */
 
 /* 轴索引直接就是 motor[] 的下标 */
 #define ARM_AXIS_ARM     MOTOR_INDEX_ARM
@@ -119,6 +120,21 @@ static void apply_pose_servos(const volatile ArmPose *pose)
 #endif
 }
 
+/*
+ * 本次动作全部完成：回到空闲，并往串口回一个「任务完成」字节。
+ * 例外：开机自动排的那次 0x01 不回（主机没发过这条命令）。
+ */
+static void finish_command(void)
+{
+    arm_system.sequence_step = ARM_SEQ_IDLE;
+#if APP_DONE_REPORT_ENABLED
+    if (!arm_system.skip_done_report) {
+        AppPeripherals_SendCommandByte(APP_DONE_REPORT_BYTE);
+    }
+#endif
+    arm_system.skip_done_report = false;
+}
+
 void ArmSystem_Init(void)
 {
     arm_system = (ArmSystem){0};
@@ -134,6 +150,8 @@ void ArmSystem_Init(void)
      * 舵机的上电姿态由 servo_boot_deg_1/2/3 决定，要一直保持到
      * 真正从串口收到命令为止。 */
     arm_system.skip_pose_servos = true;
+    /* 而且这一条不是主机发的，做完也不用回应答 */
+    arm_system.skip_done_report = true;
 }
 
 void ArmSystem_OnCommandByte(uint8_t command)
@@ -150,6 +168,8 @@ void ArmSystem_OnCommandByte(uint8_t command)
         arm_system.pending_command = command;
         arm_system.command_pending = true;
         arm_system.accepted_commands++;
+        /* 这是主机发来的命令，做完要回「任务完成」应答 */
+        arm_system.skip_done_report = false;
         return;
     }
 
@@ -199,12 +219,12 @@ void ArmSystem_ControlTick1ms(void)
             arm_system.second_axis = second;
 
             if (first == ARM_AXIS_NONE) {
-                /* 这条不动大臂小臂（例如 0x04 只动舵机）：套完舵机就结束 */
+                /* 这条不动大臂小臂（例如 0x04 只动舵机）：套完舵机等它转到位就算完成 */
                 if (!arm_system.skip_pose_servos) {
                     apply_pose_servos(pose);
                 }
                 arm_system.skip_pose_servos = false;
-                arm_system.sequence_step = ARM_SEQ_IDLE;
+                arm_system.sequence_step = ARM_SEQ_SETTLING;
                 break;
             }
 
@@ -223,10 +243,10 @@ void ArmSystem_ControlTick1ms(void)
         break;
 
     case ARM_SEQ_FIRST_MOVING:
-        /* 第一轴到位后：有第二轴就下发，没有就整条命令完成 */
+        /* 第一轴到位后：有第二轴就下发，没有就去等舵机 */
         if (motor[arm_system.first_axis].position_reached) {
             if (arm_system.second_axis == ARM_AXIS_NONE) {
-                arm_system.sequence_step = ARM_SEQ_IDLE;
+                arm_system.sequence_step = ARM_SEQ_SETTLING;
                 break;
             }
             const volatile ArmPose *pose = &arm_poses[arm_system.current_command - 1U];
@@ -240,10 +260,22 @@ void ArmSystem_ControlTick1ms(void)
         break;
 
     case ARM_SEQ_SECOND_MOVING:
-        /* 第二轴也到位 → 本次动作完成 */
+        /* 第二轴也到位 → 等舵机 */
         if (motor[arm_system.second_axis].position_reached) {
-            arm_system.sequence_step = ARM_SEQ_IDLE;
+            arm_system.sequence_step = ARM_SEQ_SETTLING;
         }
+        break;
+
+    case ARM_SEQ_SETTLING:
+        /* 舵机也转到位了 → 本次任务真正完成，回一个字节给主机。
+         * （舵机功能关掉时没有"到位"可言，直接算完成） */
+#if APP_SERVO_ENABLED
+        if (Servo_AllSettled()) {
+            finish_command();
+        }
+#else
+        finish_command();
+#endif
         break;
 
     default:

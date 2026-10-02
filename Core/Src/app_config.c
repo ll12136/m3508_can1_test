@@ -3,8 +3,8 @@
 
 //上电时舵机的角度
 volatile int16_t servo_boot_deg_1 = 150;   /* 上电时第 1 个舵机（PE9）的角度 */
-volatile int16_t servo_boot_deg_2 = 20;     /* 上电时第 2 个舵机（PE11）的角度 */
-volatile int16_t servo_boot_deg_3 = 20;     /* 上电时第 3 个舵机（PE13）的角度 */
+volatile int16_t servo_boot_deg_2 = 0;     /* 上电时第 2 个舵机（PE11）的角度 */
+volatile int16_t servo_boot_deg_3 = 0;     /* 上电时第 3 个舵机（PE13）的角度 */
 
 /* ==========================================================================
  *   大臂°/小臂° ：目标角度，「度」，正数 = 标定的正方向，基准是**各自的上电位置**
@@ -20,9 +20,9 @@ volatile int16_t servo_boot_deg_3 = 20;     /* 上电时第 3 个舵机（PE13�
  * ========================================================================== */
 volatile ArmPose arm_poses[ARM_POSE_COUNT] = {
     /* 大臂°          小臂°          先动轴               后动轴                 舵机 1/2/3°        命令 */
- { 0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, { 30,  10,  30 } },  /* 0x01 待机 */
- { 80,           90,      MOTOR_INDEX_FOREARM, MOTOR_INDEX_ARM,     { 60,  90,  90 } },  /* 0x02 竖直 */
- { 120,          120,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, { 90,  90,  90 } },  /* 0x03 夹取 */
+ { 0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, { 150,0,0 } },  /* 0x01 待机 */
+ { 90,           120,      MOTOR_INDEX_FOREARM, MOTOR_INDEX_ARM,     {150,0, 0} },  /* 0x02 竖直 */
+ { 120,          90,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, { 150, 0, 0 } },  /* 0x03 夹取 */
  { ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       { 90,  90,  90 } },  /* 0x04 只动舵机 */
 };
 
