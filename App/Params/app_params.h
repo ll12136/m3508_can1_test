@@ -1,0 +1,98 @@
+/**
+ * @file    app_params.h
+ * @brief   上机调试参数总表：结构体类型 + 全局唯一实例声明。
+ *
+ * ★ 代码里的唯一初值表在 `app_params.c` 的 `g_params` ——
+ *   改参数先改那里（改完回来更新 App/Docs/整机参数总表.md）。
+ *
+ * 定位：`App/Params/` 是**叶子层**，只 include <stdint.h>，
+ * 不引用任何其它工程头 —— 因此 `Bsp/`、`Devices/`、`Control/`、
+ * `App/` 都可包含它，不违反 ARCHITECTURE.md 的「依赖只能向下」。
+ */
+
+#ifndef APP_PARAMS_H
+#define APP_PARAMS_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include <stdint.h>
+
+typedef struct {
+    /* ===== 1. 关节电机（M3508 + C620，CAN1）===== */
+    uint8_t can_id[2];            /* 电机 ID：{1, 2} */
+    float   ext_ratio[2];         /* 外部减速比：{14.0f, 5.2f} */
+    int8_t  dir_sign[2];          /* 方向符号：{-1, +1} */
+    float   ang_min_rad[2];       /* 软限位下限：{-0.100f, -3.100f} */
+    float   ang_max_rad[2];       /* 软限位上限：{+1.903f, +0.100f} */
+    float   pos_deadband_rad[2];  /* 死区：{0.017f, 0.052f} */
+    float   pos_bias_rad[2];      /* 死区误差偏置：{0.0f, 0.045f} */
+    float   hold_current[2];      /* 冻结保持电流：{0.0f, -400.0f} */
+    float   breakaway_up[2];      /* 起动电流（正） */
+    float   breakaway_down[2];    /* 起动电流（负） */
+    float   ff_offset[2];         /* 摩擦前馈偏置：{720.0f, 720.0f} */
+    float   brake_zone_rad[2];    /* 制动区 */
+    float   brake_omega[2];       /* 制动角速度门限 */
+    float   brake_current[2];     /* 制动电流 */
+    float   brake_gain[2];        /* 制动增益 */
+    uint8_t adapt_on[2];          /* 自适应使能 */
+    float   adapt_start[2];       /* 自适应起点 */
+    float   adapt_max[2];         /* 自适应上限 */
+    float   adapt_step[2];        /* 自适应步长 */
+    float   adapt_stall_ms[2];    /* 停爬超时 */
+    float   slack_omega[2];       /* 降值判据角速度 */
+    float   slack_decay[2];       /* 降值衰减 */
+
+    /* ===== 2. 位置环 PID（每关节一套）===== */
+    float   pid_kp[2], pid_ki[2], pid_kd[2], pid_kf[2];
+    float   pid_out_max[2], pid_i_out_max[2];
+    uint8_t pid_d_first[2];       /* 微分先行开关，按现有初值 */
+
+    /* ===== 2b. 速度环 PID（每关节一套）===== */
+    float   pid_omega_kp[2], pid_omega_ki[2], pid_omega_kd[2], pid_omega_kf[2];
+    float   pid_omega_i_out_max[2], pid_omega_out_max[2];
+    uint8_t pid_omega_d_first[2]; /* 微分先行开关 */
+
+    /* ===== 3. 舵机（TIM1，50Hz，1 计数 = 1us）===== */
+    uint16_t servo_min_us;        /* 硬下限 */
+    uint16_t servo_max_us;        /* 硬上限 */
+    float    servo_range_deg;     /* 量程（270°）*/
+    uint16_t servo_center_us[3];  /* 中位脉宽 */
+    float    servo_boot_deg[3];   /* ★ 上电归位角（腕/前爪/后爪，单位度；
+                                   *   前爪写 0 表示取 app_grip 的松手位 168.5）*/
+
+    /* ===== 4. 腕关节联动 ===== */
+    float wrist_k1, wrist_k2, wrist_bias_deg, wrist_gain;
+    uint8_t wrist_auto_enable;
+
+    /* ===== 5. 夹爪 ===== */
+    float grip_front_rest_deg, grip_front_close_deg; /* 角度制 */
+    float grip_rear_rest_deg,  grip_rear_close_deg;  /* 角度制 */
+    float grip_strike_us[2];
+    uint16_t grip_tap_out_ms, grip_tap_hit_ms, grip_tap_back_ms;
+
+    /* ===== 6. 运动学（平面 2 连杆）===== */
+    float kin_l1, kin_l2, kin_l3;
+    float kin_t1_offset, kin_phi_offset;
+    float kin_t1_sign, kin_t2_sign;
+
+    /* ===== 7. 调试开关与节拍 ===== */
+    uint8_t motor_enable_on_boot;   /* 上电是否自动使能电机（调试建议 0）*/
+    uint8_t console_log_on;         /* 控制台上电是否开日志 */
+    uint8_t report_enable;          /* 周期上报开关 */
+    uint16_t report_period_ms;      /* 现有 APP_REPORT_PERIOD_MS */
+    uint16_t comm_tick_ms, comm_interbyte_timeout_ms, comm_dup_window_ms;
+    uint16_t do_tick_ms, do_en_settle_ms, do_arm_timeout_ms;
+    uint16_t kin_ticks_per_step, prog_ticks_per_step, prog_settle_timeout_ms;
+    uint32_t jog_default_ms;
+} App_Params_t;
+
+extern App_Params_t g_params;                       /* ★ 全局唯一参数对象 */
+void App_Params_ResetToDefault(App_Params_t *p);    /* 复位为下面这份初值 */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* APP_PARAMS_H */

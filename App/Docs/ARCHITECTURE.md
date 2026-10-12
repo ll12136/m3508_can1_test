@@ -61,6 +61,12 @@ App/
 
 > 判断方法：**在 `Devices/` 及以上的文件里看到 `HAL_GPIO_` 或 `GPIOx`，就是分层错了。**
 
+#### 叶子层：`App/Params/` 各层均可包含
+
+`App/Params/`（参数总表）是**叶子层**：只 include `<stdint.h>`，
+不引用任何其它工程头 —— 因此 `Bsp/`、`Devices/`、`Control/`、`App/`
+各层都可以包含它，不违反「依赖只能向下」。
+
 ---
 
 ## 命名约定

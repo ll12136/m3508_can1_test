@@ -301,6 +301,30 @@ void App_Motor_SetSlackParam(Enum_App_Joint joint, float omega, float decay)
     }
 }
 
+void App_Motor_SetAnglePid(Enum_App_Joint joint,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first)
+{
+    if (((uint32_t)joint < (uint32_t)APP_JOINT_COUNT) && (s_joint[joint] != NULL))
+    {
+        Dvc_M3508_SetAnglePid(s_joint[joint], kp, ki, kd, kf,
+                              i_out_max, out_max, d_first);
+    }
+}
+
+void App_Motor_SetOmegaPid(Enum_App_Joint joint,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first)
+{
+    if (((uint32_t)joint < (uint32_t)APP_JOINT_COUNT) && (s_joint[joint] != NULL))
+    {
+        Dvc_M3508_SetOmegaPid(s_joint[joint], kp, ki, kd, kf,
+                              i_out_max, out_max, d_first);
+    }
+}
+
 void App_Motor_ExportTable(Enum_App_Joint joint)
 {
     if (((uint32_t)joint >= (uint32_t)APP_JOINT_COUNT) || (s_joint[joint] == NULL))

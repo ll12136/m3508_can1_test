@@ -70,6 +70,8 @@ set(SOURCES
     App/App/app_comm.c
     App/App/app_do.c
     App/App/app_comm_data.c
+    App/App/app_params_apply.c
+    App/Params/app_params.c
 )
 
 # 当前入口是 RA 的 Core/Src/main.c + FreeRTOS（HAL_Init -> SystemClock_Config -> MX_*_Init -> osKernelInitialize -> MX_FREERTOS_Init -> osKernelStart）
@@ -85,6 +87,7 @@ target_include_directories(${PROJECT_NAME}.elf PRIVATE
     App/Devices
     App/Control
     App/App
+    App/Params
     Middlewares/Third_Party/FreeRTOS/Source/include
     Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2
     Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F

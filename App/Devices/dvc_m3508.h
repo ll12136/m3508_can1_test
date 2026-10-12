@@ -435,6 +435,24 @@ void Dvc_M3508_SetBrake(Struct_Dvc_M3508 *motor, float zone_rad, float omega_bra
 /** 设制动强度：底噪电流 / 比例增益。 */
 void Dvc_M3508_SetBrakeParam(Struct_Dvc_M3508 *motor, float current, float gain);
 
+/**
+ * @brief 现场调角度环（PID_Angle）参数，不用重烧。
+ *
+ * ⚠️ alg_pid.h 没有 PID_Set_D_First，d_first 直接写进 D_First 成员
+ *    （0 = 微分先行关，非 0 = 开）。
+ * motor 为 NULL 时直接返回。
+ */
+void Dvc_M3508_SetAnglePid(Struct_Dvc_M3508 *motor,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first);
+
+/** 现场调速度环（PID_Omega）参数。参数同 Dvc_M3508_SetAnglePid。 */
+void Dvc_M3508_SetOmegaPid(Struct_Dvc_M3508 *motor,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first);
+
 /** 开关自适应补偿。 */
 void Dvc_M3508_SetAdaptive(Struct_Dvc_M3508 *motor, uint8_t on);
 

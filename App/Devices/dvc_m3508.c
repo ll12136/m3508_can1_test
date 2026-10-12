@@ -1043,6 +1043,52 @@ void Dvc_M3508_SetBrakeParam(Struct_Dvc_M3508 *motor, float current, float gain)
     if (gain    >= 0.0f) { motor->Brake_Gain    = gain;    }
 }
 
+void Dvc_M3508_SetAnglePid(Struct_Dvc_M3508 *motor,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first)
+{
+    if (motor == NULL)
+    {
+        return;
+    }
+
+    Class_PID *pid = &motor->PID_Angle;
+
+    PID_Set_K_P(pid, kp);
+    PID_Set_K_I(pid, ki);
+    PID_Set_K_D(pid, kd);
+    PID_Set_K_F(pid, kf);
+    PID_Set_I_Out_Max(pid, i_out_max);
+    PID_Set_Out_Max(pid, out_max);
+
+    /* alg_pid.h 无 PID_Set_D_First，只能直接写成员 */
+    pid->D_First = (d_first != 0U) ? PID_D_First_ENABLE : PID_D_First_DISABLE;
+}
+
+void Dvc_M3508_SetOmegaPid(Struct_Dvc_M3508 *motor,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first)
+{
+    if (motor == NULL)
+    {
+        return;
+    }
+
+    Class_PID *pid = &motor->PID_Omega;
+
+    PID_Set_K_P(pid, kp);
+    PID_Set_K_I(pid, ki);
+    PID_Set_K_D(pid, kd);
+    PID_Set_K_F(pid, kf);
+    PID_Set_I_Out_Max(pid, i_out_max);
+    PID_Set_Out_Max(pid, out_max);
+
+    /* alg_pid.h 无 PID_Set_D_First，只能直接写成员 */
+    pid->D_First = (d_first != 0U) ? PID_D_First_ENABLE : PID_D_First_DISABLE;
+}
+
 void Dvc_M3508_SetAdaptive(Struct_Dvc_M3508 *motor, uint8_t on)
 {
     if (motor != NULL)

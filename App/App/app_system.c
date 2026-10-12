@@ -17,6 +17,7 @@
 #include "bsp_comm.h"
 #include "app_comm.h"
 #include "app_comm_data.h"   /* App_Comm_BootPulse */
+#include "app_params_apply.h"
 
 #include "cmsis_os.h"
 
@@ -89,23 +90,16 @@ void App_System_Init(void)
     /* ★ 先把**上电目标脉宽**装进比较寄存器，再启动 PWM。
      *    否则 PWM 会先启到中位，舵机先动一下、再被上电序列拉到目标
      *    —— 看起来就是"刚上电来回摆一下"。
-     *    值来自 app_comm_data.h 的 SERVO_BOOT_US_*（与 s_boot_seq[] 一致）。 */
-    {
-        float pre[3];
-        for (uint8_t i = 0U; i < 3U; i++)
-        {
-            pre[i] = App_Comm_BootDeg(i);
-        }
-        Bsp_Servo_InitPreloadDeg(pre);
+     *    值来自 g_params.servo_boot_deg（App/Params/app_params.c）。 */
+    App_Params_ApplyServoPreload();
 
-        /* ★ 上电诊断：预装载到底装了什么 */
-        for (uint8_t i = 0U; i < 3U; i++)
-        {
-            char a[16];
-            App_Console_FmtF(a, (int)sizeof(a), pre[i], 1U);
-            Bsp_Serial_Printf("boot: CH%u 预装载 = %s度\r\n",
-                              (unsigned)(i + 1U), a);
-        }
+    /* ★ 上电诊断：预装载到底装了什么（读实际记录值） */
+    for (uint8_t i = 0U; i < 3U; i++)
+    {
+        char a[16];
+        App_Console_FmtF(a, (int)sizeof(a), Bsp_Servo_GetAngle((Enum_Bsp_Servo)i), 1U);
+        Bsp_Serial_Printf("boot: CH%u 预装载 = %s度\r\n",
+                          (unsigned)(i + 1U), a);
     }
 
     Bsp_Servo_Init();
@@ -135,6 +129,10 @@ void App_System_Init(void)
     Bsp_Comm_Init();
     App_Comm_Init();
     Bsp_Comm_StartRx();
+
+    /* 参数集中应用：把 g_params 全量灌进各模块运行时状态。
+     * 必须在各模块 Init 之后、返回 main 启动任务之前调用。 */
+    App_Params_Apply();
 }
 
 void App_System_OnStackOverflow(const char *task_name)

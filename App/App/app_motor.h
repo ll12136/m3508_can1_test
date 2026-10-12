@@ -150,6 +150,25 @@ void App_Motor_SetAdaptStall(Enum_App_Joint joint, float stall_ms);
 /** 设「力给多了」判据：滑行角速度门限 / 每次降值步长。 */
 void App_Motor_SetSlackParam(Enum_App_Joint joint, float omega, float decay);
 
+/**
+ * @brief 现场调角度环（PID_Angle）参数，不用重烧。
+ *
+ * @param kp,ki,kd,kf   PID 四系数
+ * @param i_out_max     积分项输出上限（0 = 不分离）
+ * @param out_max       总输出上限（rad/s）
+ * @param d_first       1 = 微分先行开，0 = 关
+ */
+void App_Motor_SetAnglePid(Enum_App_Joint joint,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first);
+
+/** 现场调速度环（PID_Omega）参数。参数同 App_Motor_SetAnglePid。 */
+void App_Motor_SetOmegaPid(Enum_App_Joint joint,
+                           float kp, float ki, float kd, float kf,
+                           float i_out_max, float out_max,
+                           uint8_t d_first);
+
 /** 把当前补偿表按「可粘贴进 C 代码」的格式打出来，方便固化。 */
 void App_Motor_ExportTable(Enum_App_Joint joint);
 
