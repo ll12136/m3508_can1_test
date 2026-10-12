@@ -18,6 +18,7 @@
 #include "app_grip.h"   /* App_Grip_RestDeg */
 #include "app_motor.h"
 #include "app_prog.h"
+#include "app_params.h" /* g_params.servo_boot_deg：上电位唯一来源 */
 
 #include "cmsis_os.h"
 
@@ -38,16 +39,14 @@
  */
 
 /* ---- 上电初始位置 ----
- * ★ **这张表是"上电角度"的唯一来源。**
- *   `App_Comm_BootDeg()` 直接读它，用于 PWM 启动前的预装载 ——
- *   这样"上电第一个脉冲"和"boot 动作第一步"必然是同一个值，不会来回摆。
+ * ★ deg 列**仅供参考** —— 上电位唯一来源是 `g_params.servo_boot_deg`
+ *   （App/Params/app_params.c）。`App_Do_BootDeg()` 直接读它，
+ *   preload（`App_Params_ApplyServoPreload`）也读它，两者同源。
+ *   本表只保留 **时序 ms**（boot 动作各步保持时间）。
+ *   ⚠️ 改上电位请改 g_params.servo_boot_deg，不要改这里的 deg 列。
  *
- * ⚠️ 后爪**上电是 54 度**，跟它的"松手位"（app_grip 的 130 度）**不是一回事**：
- *     上电 54 度  = 收得很紧的初始姿态
- *     松手 130 度 = 夹取动作完成后放开的姿态
- *   **所以这里必须写明确的 54.0f** —— 写 0 会去取 app_grip 的 130，上电就会摆。
- *
- *   前爪两处一致，写 0（取 app_grip 的松手位 168.5）即可。 */
+ * 历史坑：deg 列曾与 g_params.servo_boot_deg 两份拷贝漂移
+ *   （后爪 54 vs 130 差 76 度导致上电来回摆），现已收口到 g_params。 */
 static const Struct_Do_Step s_step_boot[] = {
     { 0U,            143.0f, 500U },   /* 腕关节（= 联动 bias）*/
     { DO_CH_REST_B,   54.0f, 300U },   /* 后爪：**上电 54 度**（≠ 松手位 130）*/
@@ -55,7 +54,7 @@ static const Struct_Do_Step s_step_boot[] = {
 };
 
 /**
- * @brief 上电时该给某个舵机什么角度 —— 直接读 s_step_boot[]。
+ * @brief 上电时该给某个舵机什么角度 —— 直接读 g_params.servo_boot_deg。
  *
  * ★ 为什么要这个函数：
  *   TIM1 启动那一刻的 compare 值决定舵机收到的**第一个脉冲**。
@@ -63,36 +62,19 @@ static const Struct_Do_Step s_step_boot[] = {
  *   224ms 后再被拉到另一个位置 —— **看起来就是"刚上电来回摆一下"**。
  *   （踩过：后爪预装载 130、boot 动作 54，差 76 度，摆得非常明显。）
  *
- *   现在两边读**同一张表**，物理上不可能不一致。
+ *   现在 preload 与本函数都读 **g_params.servo_boot_deg 同一份数据**，
+ *   物理上不可能不一致。
  *
- * @param ch  Enum_Bsp_Servo 下标（0=CH1 腕关节 1=CH2 前爪 2=CH3 后爪）
- * @return 该通道上电角度（度）；该通道不在表里则返回 -1
+ * @param ch  BSP 通道（0=CH1 腕关节 1=CH2 前爪 2=CH3 后爪）
+ * @return 该通道上电角度（度）；ch 越界返回 -1
  */
 float App_Do_BootDeg(uint8_t ch)
 {
-    for (uint8_t i = 0U; i < DO_STEPS(s_step_boot); i++)
+    if (ch >= BSP_SERVO_COUNT)
     {
-        /* ★ 必须把**哨兵**解析成物理通道号再比 ——
-         *   s_step_boot[] 里前爪/后爪写的是 DO_CH_REST_F(0xFB) / DO_CH_REST_B(0xFA)，
-         *   直接拿 ch（0/1/2）去比**永远匹配不上**，函数会返回 -1，
-         *   于是预装载全部退化成中位 135 度 —— 上电先到中位、
-         *   224ms 后 boot 动作再拉到 54/168.5，**看起来就是来回摆**。
-         *   （踩过这个坑。） */
-        uint8_t step_ch = s_step_boot[i].Ch;
-
-        if (step_ch == DO_CH_REST_F)      { step_ch = 1U; }   /* 前爪 = CH2 */
-        else if (step_ch == DO_CH_REST_B) { step_ch = 2U; }   /* 后爪 = CH3 */
-
-        if (step_ch == ch)
-        {
-            const Struct_Do_Step *st = &s_step_boot[i];
-
-            /* 写 0 表示"去取 app_grip 的标定值" */
-            return (st->Angle_Deg > 0.5f) ? st->Angle_Deg
-                                          : App_Grip_RestDeg(ch);
-        }
+        return -1.0f;
     }
-    return -1.0f;
+    return g_params.servo_boot_deg[ch];
 }
 
 /* ---- 0x01 复位 ----

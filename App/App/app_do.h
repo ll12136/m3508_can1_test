@@ -250,14 +250,14 @@ uint8_t App_Do_GetStep(Enum_Do_Act act, uint8_t idx, Struct_Do_Step *out);
  * ================================================================== */
 
 /**
- * @brief 上电时该给某个舵机什么角度 —— 直接读 `s_step_boot[]`。
+ * @brief 上电时该给某个舵机什么角度 —— 直接读 `g_params.servo_boot_deg`。
  *
  * ★ 用途：PWM 启动前的**预装载**。
- *   让预装载和 boot 动作读**同一张表**，
- *   不可能出现"先抽到 A 再拉到 B"的来回摆。
+ *   preload（App_Params_ApplyServoPreload）也读 g_params.servo_boot_deg，
+ *   两者同源，不可能出现"先抽到 A 再拉到 B"的来回摆。
  *
- * @param ch  Enum_Bsp_Servo 下标（0=CH1 腕关节 1=CH2 前爪 2=CH3 后爪）
- * @return 该通道上电角度（度）；不在表里返回 -1
+ * @param ch  BSP 通道（0=CH1 腕关节 1=CH2 前爪 2=CH3 后爪）
+ * @return 该通道上电角度（度）；ch 越界返回 -1
  */
 float App_Do_BootDeg(uint8_t ch);
 
