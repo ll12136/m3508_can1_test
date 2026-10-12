@@ -7,20 +7,18 @@ set(CPU_FLAGS -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard)
 set(COMMON_FLAGS ${CPU_FLAGS} -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
 
 set(SOURCES
-    Core/Src/app_main.c
-    Core/Src/app_config.c
-    Core/Src/can_port.c
-    Core/Src/motor_control.c
-    Core/Src/arm_system.c
-    Core/Src/servo_control.c
-    Core/Src/stepper_control.c
-    Core/Src/app_peripherals.c
+    Core/Src/main.c
+    Core/Src/can.c
+    Core/Src/usart.c
     Core/Src/gpio.c
-    Core/Src/app_interrupts.c
+    Core/Src/stm32f4xx_it.c
     Core/Src/stm32f4xx_hal_msp.c
     Core/Src/system_stm32f4xx.c
     Core/Src/startup_stm32f407xx_gcc.c
     Core/Src/syscalls.c
+    Core/Src/tim.c
+    Core/Src/freertos.c
+    Core/Src/stm32f4xx_hal_timebase_tim.c
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal.c
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_can.c
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_cortex.c
@@ -38,15 +36,43 @@ set(SOURCES
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_uart.c
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_tim.c
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_tim_ex.c
-        Core/Inc/pid.h
+    Middlewares/Third_Party/FreeRTOS/Source/croutine.c
+    Middlewares/Third_Party/FreeRTOS/Source/event_groups.c
+    Middlewares/Third_Party/FreeRTOS/Source/list.c
+    Middlewares/Third_Party/FreeRTOS/Source/queue.c
+    Middlewares/Third_Party/FreeRTOS/Source/stream_buffer.c
+    Middlewares/Third_Party/FreeRTOS/Source/tasks.c
+    Middlewares/Third_Party/FreeRTOS/Source/timers.c
+    Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c
+    Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c
+    Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F/port.c
+    App/Bsp/bsp_can.c
+    App/Bsp/bsp_led.c
+    App/Bsp/bsp_serial.c
+    App/Bsp/bsp_buzzer.c
+    App/Bsp/bsp_servo.c
+    App/Bsp/bsp_comm.c
+    App/Devices/dvc_m3508.c
+    App/Control/alg_math.c
+    App/Control/alg_pid.c
+    App/Control/alg_kinematics.c
+    App/App/app_system.c
+    App/App/app_motor.c
+    App/App/app_console.c
+    App/App/app_led.c
+    App/App/app_buzzer.c
+    App/App/app_report.c
+    App/App/app_wrist.c
+    App/App/app_kin.c
+    App/App/app_grip.c
+    App/App/app_prog.c
+    App/App/app_prog_data.c
+    App/App/app_comm.c
+    App/App/app_do.c
+    App/App/app_comm_data.c
 )
 
-# ⚠ 不要往上面加 Core/Src/main.c！
-#   那是最早 CubeMX 生成的旧入口，里面也有 main() / Error_Handler() /
-#   SystemClock_Config()，和现在的入口 Core/Src/app_main.c 完全重复，
-#   一旦一起编译就会报 "multiple definition of `main'"。
-#   （Core/Src 下的 bsp_can.c / usart.c / pid.c / can.c / stm32f4xx_it.c
-#     同理，都是旧方案的文件，不参与本工程的 CMake 构建。）
+# 当前入口是 RA 的 Core/Src/main.c + FreeRTOS（HAL_Init -> SystemClock_Config -> MX_*_Init -> osKernelInitialize -> MX_FREERTOS_Init -> osKernelStart）
 
 add_executable(${PROJECT_NAME}.elf ${SOURCES})
 target_include_directories(${PROJECT_NAME}.elf PRIVATE
@@ -55,29 +81,28 @@ target_include_directories(${PROJECT_NAME}.elf PRIVATE
     Drivers/STM32F4xx_HAL_Driver/Inc/Legacy
     Drivers/CMSIS/Device/ST/STM32F4xx/Include
     Drivers/CMSIS/Include
+    App/Bsp
+    App/Devices
+    App/Control
+    App/App
+    Middlewares/Third_Party/FreeRTOS/Source/include
+    Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2
+    Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F
 )
 target_compile_definitions(${PROJECT_NAME}.elf PRIVATE USE_HAL_DRIVER STM32F407xx)
 target_compile_options(${PROJECT_NAME}.elf PRIVATE ${CPU_FLAGS} -ffunction-sections -fdata-sections -Og -g3)
 
 set(APP_SOURCES
-    Core/Src/app_main.c
-    Core/Src/app_config.c
-    Core/Src/can_port.c
-    Core/Src/motor_control.c
-    Core/Src/arm_system.c
-    Core/Src/servo_control.c
-    Core/Src/stepper_control.c
-    Core/Src/app_peripherals.c
-    Core/Src/app_interrupts.c
     Core/Src/startup_stm32f407xx_gcc.c
     Core/Src/syscalls.c
+    Core/Src/main.c
 )
 set_source_files_properties(${APP_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-Wall;-Wextra;-Werror"
 )
 
 set(HAL_SOURCES ${SOURCES})
-list(FILTER HAL_SOURCES EXCLUDE REGEX "^Core/Src/(app_main|can_port|motor_control|arm_system|stepper_control|app_peripherals|app_interrupts|startup_stm32f407xx_gcc)\\.c$")
+list(FILTER HAL_SOURCES EXCLUDE REGEX "^Core/Src/(startup_stm32f407xx_gcc|syscalls|main)\\.c$")
 set_source_files_properties(${HAL_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter"
 )

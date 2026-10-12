@@ -1,0 +1,147 @@
+/**
+ * @file    app_comm_data.c
+ * @brief   香橙派指令表 —— **协议层只需要知道"哪条命令干什么"**。
+ *
+ * ★ 舵机动作和机械臂走位**已经全部搬到 `app_do.c`** ——
+ *   那个文件是唯一的"动作表"（走位坐标 + 舵机步骤 + 补偿开关）。
+ *   这里只剩：命令字节 -> 动作类型 的映射。
+ *
+ *   好处：协议层不再持有任何机械动作的细节，改动作不用碰协议。
+ */
+
+#include "app_comm_data.h"
+
+#include "bsp_serial.h"
+#include "app_prog.h"
+#include "app_grip.h"
+#include "app_do.h"      /* App_Do_BootDeg */   /* App_Grip_RestDeg */        /* App_Prog_PointName */
+
+#include <stddef.h>          /* NULL */
+
+/* ==================================================================
+ * 上电初始角度
+ * ================================================================== */
+float App_Comm_BootDeg(uint8_t ch)
+{
+    /* ★ 直接读 app_do 的 s_step_boot[] ——
+     *   "上电角度"只有**一处定义**，
+     *   预装载和 boot 动作物理上不可能不一致。
+     *
+     *   ⚠️ 踩过的坑：以前这里用独立的 SERVO_BOOT_DEG_* 宏，
+     *     后爪写 54、而 boot 动作跑 130 —— 差 76 度，
+     *     上电先到 54 再被拉到 130，看起来就是来回摆。 */
+    float deg = App_Do_BootDeg(ch);
+    return (deg >= 0.0f) ? deg : 135.0f;   /* 不在表里 -> 中位 */
+}
+
+/* ==================================================================
+ * ★★★ 指令表 ★★★
+ * ------------------------------------------------------------------
+ * cmd_id  = 帧的第 2 字节
+ * action  = Enum_Comm_Action
+ * param   = COMM_ACT_ACTION 时是**子命令**；COMM_ACT_RUN_POINT 时是**点位下标**
+ * need_resp = 1 表示跑完主动回一帧 DONE
+ *
+ * 命令 -> 具体动作的映射在 app_do.c 的 s_act_table[]，
+ * 那里才是"改动作"的地方。
+ * ================================================================== */
+static const Struct_Comm_Cmd s_cmds[] = {
+    /* cmd_id  action             param  need_resp */
+    /* ---- 0x00：校准机械臂（标零 = 当前位置设为机械零点）---- */
+    {0x00U, COMM_ACT_ACTION, 0U, 1U},
+
+    /* ---- 0x01：复位（走位到折叠位 + 舵机归位 + 关补偿）---- */
+    {0x01U, COMM_ACT_ACTION, 0U, 1U},
+
+    /* ---- 0x02：开始作业（走位到立起位 + 夹爪 grip off + 开补偿）---- */
+    {0x02U, COMM_ACT_ACTION, 0U, 1U},
+
+    /* ---- 0x03：**两级命令**，param = 子命令 ----
+     *   0x03 00 -> 到位任务（机械臂 + 舵机）
+     *   0x03 01 -> 舵机任务（只动舵机）
+     *
+     * ⚠️ param 对 0x03 是**子命令**，不是点位下标。 */
+    {0x03U, COMM_ACT_ACTION, 0x00U, 1U},
+
+    /* ---- 0x04 ~ 0x08：点位任务（★ 待填）----
+     * 两种做法，选一种：
+     *   ① 走 app_do（和 0x03 一样）：改成 COMM_ACT_ACTION，
+     *      动作在 app_do.c 的 s_act_table[] 里填（cmd04 / cmd05 ...）
+     *      —— 走位坐标 + 舵机步骤都在那一张表里
+     *   ② 走抓取点位：改成 { 0x0NU, COMM_ACT_RUN_POINT, <点位下标 0~5>, 1U }
+     *      数据在 app_prog_data.c 的 s_legs[]，
+     *      —— 那是**完整的"去程/回程 + 夹取/松手"闭环**
+     *
+     * ⚠️ 抓取前必须先发 0x02（否则腕关节没补偿，末端姿态是错的）。 */
+    {0x04U, COMM_ACT_ACTION, 0x00U, 1U}, /* ★ 已接 app_do 的 cmd04 */
+    /* ---- 0x05：**复用 `prog run 1` 的执行逻辑** ----
+     * param = 点位下标（这里 1 -> B 点 -> app_prog_data.c 的 s_legs[1]）
+     *
+     * 这条路走的是**完整闭环**：
+     *   去程 -> 夹取 -> 回程 -> 松手（都在 s_legs[1] 里定义）
+     *
+     * 改路径就去改 app_prog_data.c 的 B 点。
+     * 想换其它点位，把这个 1U 改成 0~5（0=A 1=B ... 5=F）。 */
+    {0x05U, COMM_ACT_RUN_POINT, 1U, 1U}, /* ★ = prog run 1（B 点）*/
+    {0x06U, COMM_ACT_RUN_POINT, 2U, 1U}, /* ★ = prog run 2（C 点）*/
+    {0x07U, COMM_ACT_RUN_POINT, 3U, 1U}, /* ★ = prog run 3（D 点）*/
+    {0x08U, COMM_ACT_ACTION, 0x00U, 1U}, /* ★ 已接 app_do 的 cmd08（走位 + 舵机）*/
+    {0x09U, COMM_ACT_ACTION, 0x00U, 1U}, /* ★ 已接 app_do 的 cmd09（走位 + 舵机）*/
+};
+
+#define COMM_CMD_COUNT (sizeof(s_cmds) / sizeof(s_cmds[0]))
+
+/* ==================================================================
+ * 访问接口
+ * ================================================================== */
+uint8_t App_Comm_CmdCount(void)
+{
+    return (uint8_t)COMM_CMD_COUNT;
+}
+
+const Struct_Comm_Cmd *App_Comm_Lookup(uint8_t cmd_id)
+{
+    for (uint8_t i = 0U; i < (uint8_t)COMM_CMD_COUNT; i++)
+    {
+        if (s_cmds[i].cmd_id == cmd_id)
+        {
+            return &s_cmds[i];
+        }
+    }
+    return NULL;
+}
+
+void App_Comm_DumpTable(void)
+{
+    static const char *acts[6] = { "占位", "编排动作", "跑点位", "夹取", "松手", "中止" };
+
+    Bsp_Serial_Printf("--- 指令表（%u 条）---\r\n", (unsigned)COMM_CMD_COUNT);
+    Bsp_Serial_Printf("  CMD    动作      参数              完成后回报\r\n");
+
+    for (uint8_t i = 0U; i < (uint8_t)COMM_CMD_COUNT; i++)
+    {
+        const Struct_Comm_Cmd *c = &s_cmds[i];
+        uint8_t a = (c->action < 6U) ? c->action : 0U;
+
+        Bsp_Serial_Printf("  0x%02X   %-8s  ", (unsigned)c->cmd_id, acts[a]);
+
+        if (c->action == COMM_ACT_RUN_POINT)
+        {
+            Bsp_Serial_Printf("点位 %u (%s)        ",
+                              (unsigned)c->param, App_Prog_PointName(c->param));
+        }
+        else if (c->action == COMM_ACT_ACTION)
+        {
+            Bsp_Serial_Printf("子命令 0x%02X         ", (unsigned)c->param);
+        }
+        else
+        {
+            Bsp_Serial_Printf("-                 ");
+        }
+
+        Bsp_Serial_Printf("  %s\r\n", c->need_resp ? "是" : "否");
+    }
+
+    Bsp_Serial_Printf("\r\n  改命令映射: App/App/app_comm_data.c\r\n");
+    Bsp_Serial_Printf("  改具体动作: App/App/app_do.c 的 s_act_table[]\r\n");
+}

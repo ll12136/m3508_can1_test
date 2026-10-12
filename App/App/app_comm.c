@@ -1,0 +1,517 @@
+/**
+ * @file    app_comm.c
+ * @brief   应用层：香橙派通信协议（USART6，6 字节指令帧）。
+ *
+ * ==================================================================
+ * 本层只做**协议**
+ * ------------------------------------------------------------------
+ *   收帧 -> 查表 -> 请求作业/动作 -> 发回应帧
+ *
+ * ★ **不持有任何机械动作的状态**。
+ *   动作怎么分阶段、什么时候算完、超时了怎么办 —— 全在 app_action.c。
+ *   所以每加一条指令，这里不需要再堆一套状态机。
+ *
+ * 帧格式与职责边界见 bsp_comm.h。
+ */
+
+#include "app_comm.h"
+#include "app_comm_data.h"
+
+#include "bsp_comm.h"
+#include "bsp_serial.h"
+#include "app_prog.h"
+#include "app_motor.h"   /* App_Motor_Enable / IsEnabled */
+#include "app_grip.h"
+#include "app_do.h"
+
+#include <stddef.h>   /* NULL */
+
+/* ==================================================================
+ * 可调参数
+ * ================================================================== */
+
+/** 任务 5ms 周期 -> 每轮累加多少毫秒。 */
+#define COMM_TICK_MS   5U
+
+/**
+ * 重传判定窗口（ms）。
+ *
+ * 同一个 4 字节载荷在窗口内再次到达，视为香橙派重传 ——
+ * 丢弃、不重复执行、不重复回应。
+ */
+#define COMM_DUP_WINDOW_MS   500U
+
+/* ==================================================================
+ * 状态（只剩协议相关的）
+ * ================================================================== */
+
+static uint8_t  s_echo_on = 0U;   /* 收到帧时是否在调试台打印 */
+
+/* 重传判定 */
+static uint8_t  s_last_payload[4] = { 0U, 0U, 0U, 0U };
+static uint16_t s_dup_block_ms    = 0U;
+
+/** 是否已做过 0x02（开过腕关节补偿）。抓取前必须为真；0x01 会清掉。 */
+static uint8_t  s_ready_armed = 0U;
+
+/* 抓取点位跑完后的异步回报（极简，不引入新状态机） */
+static uint8_t  s_do_pending       = 0U;   /* 1 = 等 app_do 动作跑完 */
+static uint8_t  s_do_pending_cmd   = 0U;   /* 要回报的命令 ID */
+static uint8_t  s_do_was_running   = 0U;   /* 是否见过它真正跑起来 */
+static uint8_t  s_grab_pending     = 0U;   /* 1 = 等抓取跑完 */
+static uint8_t  s_grab_pending_cmd = 0U;   /* 要回报的命令 ID */
+static uint8_t  s_grab_was_running = 0U;   /* 是否见过它真正跑起来 */
+
+/* 统计 */
+static uint32_t s_rx_frames = 0U;   /* 处理的合法帧 */
+static uint32_t s_dup_drop  = 0U;   /* 判定为重传而丢弃 */
+static uint32_t s_resp_cnt  = 0U;   /* 发出的回应帧 */
+static uint32_t s_exec_cnt  = 0U;   /* 实际执行的动作数 */
+
+/* 前向声明 */
+static void respond(uint8_t status, uint8_t cmd_id);
+
+/* ==================================================================
+ * 初始化
+ * ================================================================== */
+void App_Comm_Init(void)
+{
+    s_echo_on = 0U;
+
+    s_last_payload[0] = 0U; s_last_payload[1] = 0U;
+    s_last_payload[2] = 0U; s_last_payload[3] = 0U;
+    s_dup_block_ms = 0U;
+
+    s_ready_armed = 0U;   /* 上电未就绪，必须先发 0x02 */
+
+    s_grab_pending     = 0U;
+    s_grab_pending_cmd = 0U;
+    s_grab_was_running = 0U;
+
+    s_rx_frames = 0U;
+    s_dup_drop  = 0U;
+    s_resp_cnt  = 0U;
+    s_exec_cnt  = 0U;
+}
+
+void App_Comm_StartRx(void)
+{
+    Bsp_Comm_StartRx();
+}
+
+void App_Comm_SetEcho(uint8_t on)
+{
+    s_echo_on = (on != 0U) ? 1U : 0U;
+}
+
+uint8_t App_Comm_GetEcho(void)
+{
+    return s_echo_on;
+}
+
+/* ==================================================================
+ * 内部：回一个回应帧
+ * ================================================================== */
+static void respond(uint8_t status, uint8_t cmd_id)
+{
+    Bsp_Comm_SendResp(status, cmd_id);
+    s_resp_cnt++;
+
+    if (s_echo_on != 0U)
+    {
+        Bsp_Serial_Printf("   -> 回应 STATUS=0x%02X CMD=0x%02X\r\n",
+                          (unsigned)status, (unsigned)cmd_id);
+    }
+}
+
+/* ==================================================================
+ * 内部：作业动作完成回调
+ * ------------------------------------------------------------------
+ * 由 app_action.c 在动作结束时调用**一次**。
+ * ================================================================== */
+/* app_do 不用回调 —— 它的完成由 App_Comm_TaskLoop 轮询 App_Do_Busy() 发现。
+ * 这里只负责"完成时该改什么状态 + 回什么帧"。 */
+static void do_report(uint8_t cmd_id, Enum_Do_Act act)
+{
+    if (act == DO_ACT_CMD_02)
+    {
+        s_ready_armed = 1U;
+        Bsp_Serial_Printf(">> [作业] 就绪（可以抓取了）\r\n");
+    }
+    else if (act == DO_ACT_CMD_01)
+    {
+        s_ready_armed = 0U;
+        Bsp_Serial_Printf(">> [作业] 已复位；要抓取请先发 0x02\r\n");
+    }
+
+    respond(COMM_ST_DONE, cmd_id);
+}
+
+/* ==================================================================
+ * 内部：执行一条指令的动作
+ * ------------------------------------------------------------------
+ * @return 0 = 已接受（回 OK），非 0 = 拒绝（已经回好对应的错误码）
+ * ================================================================== */
+static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
+{
+    switch (c->action)
+    {
+        /* ---- 跑一条作业动作（0x00 标零 / 0x01 复位 / 0x02 立起 ...）----
+         * 具体做什么由 app_comm_data.c 的 s_actions[] 决定。 */
+        case COMM_ACT_ACTION:
+        {
+            /* 动作 ID = (命令 << 8) | 子命令
+             *
+             * ★ 子命令取**帧里的第 3 字节**（sub），
+             *   **不是**命令表里的 c->param！
+             *   命令表的 param 对 0x03 只是个占位值，
+             *   用它的话 0x03 永远算成 0x0300，
+             *   子命令 0x01 永远进不去。（踩过这个坑）*/
+            uint16_t id = COMM_ACT_ID(c->cmd_id, sub);
+
+            /* 把动作 ID 映射到 app_do 的槽位 */
+            Enum_Do_Act act;
+            switch (id)
+            {
+                case 0x0000U: act = DO_ACT_CMD_00;    break;
+                case 0x0100U: act = DO_ACT_CMD_01;    break;
+                case 0x0200U: act = DO_ACT_CMD_02;    break;
+                case 0x0300U: act = DO_ACT_CMD_03_00; break;
+                case 0x0301U: act = DO_ACT_CMD_03_01; break;
+                case 0x0400U: act = DO_ACT_CMD_04;    break;
+                /* ⚠️ 0x05 / 0x06 / 0x07 **不在这里** ——
+                 *   它们在命令表里是 COMM_ACT_RUN_POINT（走 app_prog 的
+                 *   抓取点位闭环），根本不进这个分支。
+                 *   原来这里留着 0x0500/0600/0700 三个 case，
+                 *   是**永远走不到的死代码**，还会让人误以为 0x05 属于
+                 *   app_do。已删除。 */
+                case 0x0800U: act = DO_ACT_CMD_08;    break;
+                case 0x0900U: act = DO_ACT_CMD_09;    break;
+                default:
+                    Bsp_Serial_Printf(">> 无此动作 CMD=0x%02X SUB=0x%02X\r\n",
+                                      (unsigned)c->cmd_id, (unsigned)c->param);
+                    respond(COMM_ST_ERR_EXEC, c->cmd_id);
+                    return 1U;
+            }
+
+            /* 忙就别打断 */
+            if (App_Do_Busy() != 0U)
+            {
+                respond(COMM_ST_BUSY, c->cmd_id);
+                return 1U;
+            }
+
+            if (App_Do_Run(act) == 0U)
+            {
+                respond(COMM_ST_ERR_EXEC, c->cmd_id);
+                return 1U;
+            }
+
+            s_exec_cnt++;
+
+            /* 先回 OK；跑完由 TaskLoop 回报 DONE */
+            respond(COMM_ST_OK, c->cmd_id);
+
+            s_do_pending_cmd = c->cmd_id;
+            s_do_was_running = 0U;
+            /* 动作可能瞬间就完成（空动作 / 只标零），所以立刻查一次 */
+            s_do_pending = (App_Do_Busy() != 0U) ? 1U : 0U;
+            if (s_do_pending == 0U)
+            {
+                do_report(c->cmd_id, act);   /* 已跑完，马上回报 */
+            }
+            return 2U;
+        }
+
+        /* ---- 跑一个抓取点位 ---- */
+        case COMM_ACT_RUN_POINT:
+        {
+            /* ★ 抓取前必须先做 0x02（开腕关节补偿）。
+             *   没开补偿就抓，末端姿态是错的 —— 会抓歪。 */
+            if (s_ready_armed == 0U)
+            {
+                Bsp_Serial_Printf(">> [抓取] 还没做 0x02 作业准备，拒绝\r\n");
+                respond(COMM_ST_ERR_EXEC, c->cmd_id);
+                return 1U;
+            }
+
+            if (App_Prog_IsRunning() != 0U)
+            {
+                respond(COMM_ST_BUSY, c->cmd_id);
+                return 1U;
+            }
+
+            /* ★ 自动使能电机 ——
+             *   `App_Prog_Run()` 的前置检查会拒绝"电机未使能"。
+             *   作业层收到指令就该自己干活，
+             *   不应该要求用户先敲 `motor on`。 */
+            if (App_Motor_IsEnabled() == 0U)
+            {
+                App_Motor_Enable(1U);
+                Bsp_Serial_Printf(">> [点位] 自动使能电机\r\n");
+            }
+
+            uint8_t rc = App_Prog_Run(c->param);
+            if (rc != 0U)
+            {
+                /* 1=正忙 2=前置条件不满足 3=路径校验失败 4=下标非法 */
+                if (rc == 3U)
+                {
+                    Bsp_Serial_Printf(">> [点位] %s 点路径校验未通过"
+                                      "（不可达 / 超软限位）\r\n",
+                                      App_Prog_PointName(c->param));
+                }
+                respond((rc == 1U) ? COMM_ST_BUSY : COMM_ST_ERR_EXEC, c->cmd_id);
+                return 1U;
+            }
+
+            s_exec_cnt++;
+            /* 抓取点位是**同步登记的**：这里回 OK，跑完由 check 回报。
+             * 用一个极简的标志，不引入新的状态机。 */
+            s_grab_pending_cmd = c->cmd_id;
+            s_grab_pending     = (c->need_resp != 0U) ? 1U : 0U;
+            break;
+        }
+
+        case COMM_ACT_GRIP:
+            App_Grip_Do(APP_GRIP_CLOSE);
+            s_exec_cnt++;
+            break;
+
+        case COMM_ACT_OPEN:
+            App_Grip_Do(APP_GRIP_OPEN);
+            s_exec_cnt++;
+            break;
+
+        case COMM_ACT_STOP:
+            App_Do_Abort();
+            App_Prog_Stop();
+            s_exec_cnt++;
+            break;
+
+        case COMM_ACT_NONE:
+        default:
+            /* 占位：不做事，但仍然接受（回 OK）*/
+            break;
+    }
+
+    return 0U;
+}
+
+/* ==================================================================
+ * 内部：处理一个已解析的帧
+ * ================================================================== */
+static void handle_frame(const uint8_t *payload)
+{
+    uint8_t cmd_id = payload[0];   /* 帧第 2 字节 = 命令
+                                    * 帧第 3 字节 payload[1] = 子命令（0x03 用）
+                                    * —— 在 dispatch() 里取用 */
+
+    s_rx_frames++;
+
+    if (s_echo_on != 0U)
+    {
+        Bsp_Serial_Printf("<- RX CMD=0x%02X ARG=%02X %02X %02X\r\n",
+                          (unsigned)cmd_id,
+                          (unsigned)payload[1], (unsigned)payload[2],
+                          (unsigned)payload[3]);
+    }
+
+    /* ---- 重传判定：窗口内同载荷 -> 丢 ---- */
+    if (s_dup_block_ms > 0U)
+    {
+        uint8_t same = 1U;
+        for (uint8_t i = 0U; i < 4U; i++)
+        {
+            if (payload[i] != s_last_payload[i]) { same = 0U; break; }
+        }
+        if (same != 0U)
+        {
+            s_dup_drop++;
+            if (s_echo_on != 0U)
+            {
+                Bsp_Serial_Printf("   (判定为重传，丢弃)\r\n");
+            }
+            return;
+        }
+    }
+
+    /* 记录本次载荷，开启屏蔽窗口 */
+    for (uint8_t i = 0U; i < 4U; i++)
+    {
+        s_last_payload[i] = payload[i];
+    }
+    s_dup_block_ms = COMM_DUP_WINDOW_MS;
+
+    /* ---- 查表 ---- */
+    const Struct_Comm_Cmd *c = App_Comm_Lookup(cmd_id);
+    if (c == NULL)
+    {
+        respond(COMM_ST_ERR_CMD, cmd_id);
+        return;
+    }
+
+    /* ---- 执行 ---- */
+    if (dispatch(c, payload[1]) == 0U)
+    {
+        respond(COMM_ST_OK, cmd_id);
+    }
+}
+
+/* ==================================================================
+ * 周期处理
+ * ================================================================== */
+void App_Comm_TaskLoop(void)
+{
+    /* 重传屏蔽窗口倒计时 */
+    if (s_dup_block_ms > 0U)
+    {
+        if (s_dup_block_ms > COMM_TICK_MS)
+        {
+            s_dup_block_ms = (uint16_t)(s_dup_block_ms - COMM_TICK_MS);
+        }
+        else
+        {
+            s_dup_block_ms = 0U;
+        }
+    }
+
+    /* 拉字节 + 驱动帧解析 */
+    (void)Bsp_Comm_Poll();
+
+    /* 取帧（一轮最多处理 4 帧，防止突发把任务卡住） */
+    for (uint8_t n = 0U; n < 4U; n++)
+    {
+        uint8_t payload[4];
+        if (Bsp_Comm_RxPop(payload, NULL) == 0)
+        {
+            break;
+        }
+        handle_frame(payload);
+    }
+
+    /* ---- app_do 动作完成回报 ----
+     * 先等它真正跑起来过（s_do_was_running），再等它停下。
+     * 空动作/标零这类瞬间完成的，dispatch 里已经直接回报过了。 */
+    if (s_do_pending != 0U)
+    {
+        if (App_Do_Busy() != 0U)
+        {
+            s_do_was_running = 1U;
+        }
+        else if (s_do_was_running != 0U)
+        {
+            do_report(s_do_pending_cmd, App_Do_Current());
+            s_do_pending     = 0U;
+            s_do_was_running = 0U;
+        }
+    }
+
+    /* ---- 抓取点位完成回报 ----
+     * 先等它真正跑起来过（s_grab_was_running），再等它停下。 */
+    if (s_grab_pending != 0U)
+    {
+        if (App_Prog_IsRunning() != 0U)
+        {
+            s_grab_was_running = 1U;
+        }
+        else if (s_grab_was_running != 0U)
+        {
+            respond(COMM_ST_DONE, s_grab_pending_cmd);
+            s_grab_pending     = 0U;
+            s_grab_was_running = 0U;
+        }
+    }
+}
+
+/* ==================================================================
+ * 自测注入 / 主动发送
+ * ================================================================== */
+uint8_t App_Comm_TestFrame(const uint8_t *raw6)
+{
+    if (raw6 == NULL)
+    {
+        return 1U;
+    }
+
+    Bsp_Serial_Printf(">> 注入一帧:");
+    for (uint8_t i = 0U; i < COMM_FRAME_LEN; i++)
+    {
+        Bsp_Serial_Printf(" %02X", (unsigned)raw6[i]);
+    }
+    Bsp_Serial_Printf("\r\n");
+
+    /* 逐字节喂给 BSP 层解析状态机 —— 和真实串口走同一条链路 */
+    for (uint8_t i = 0U; i < COMM_FRAME_LEN; i++)
+    {
+        Bsp_Comm_InjectByte(raw6[i]);
+    }
+
+    /* 取解析结果。队列空 = 这一帧没通过校验。 */
+    uint8_t payload[4];
+    if (Bsp_Comm_RxPop(payload, NULL) == 0)
+    {
+        Bsp_Serial_Printf(">> 未被识别为合法帧（帧头/帧尾不符），已计入校验失败\r\n");
+        return 1U;
+    }
+
+    handle_frame(payload);
+    return 0U;
+}
+
+void App_Comm_SendFrame(uint8_t cmd_id, const uint8_t *arg3)
+{
+    uint8_t payload[4];
+
+    payload[0] = cmd_id;
+    payload[1] = (arg3 != NULL) ? arg3[0] : 0U;
+    payload[2] = (arg3 != NULL) ? arg3[1] : 0U;
+    payload[3] = (arg3 != NULL) ? arg3[2] : 0U;
+
+    Bsp_Comm_SendFrame(payload);
+    s_resp_cnt++;
+
+    Bsp_Serial_Printf(">> 已发送 CMD=0x%02X ARG=%02X %02X %02X\r\n",
+                      (unsigned)cmd_id,
+                      (unsigned)payload[1], (unsigned)payload[2],
+                      (unsigned)payload[3]);
+}
+
+void App_Comm_GetStats(uint32_t *rx_ok, uint32_t *rx_bad,
+                       uint32_t *resp, uint32_t *exec)
+{
+    if (rx_ok != NULL) { *rx_ok = s_rx_frames; }
+    if (rx_bad != NULL) { *rx_bad = Bsp_Comm_FrameBad(); }
+    if (resp != NULL) { *resp = s_resp_cnt; }
+    if (exec != NULL) { *exec = s_exec_cnt; }
+}
+
+uint8_t App_Comm_IsArmed(void)
+{
+    return s_ready_armed;
+}
+
+/* ==================================================================
+ * 打印
+ * ================================================================== */
+void App_Comm_Dump(void)
+{
+    Bsp_Comm_Dump();
+
+    Bsp_Serial_Printf("  应用层: 收到帧=%lu  重传丢弃=%lu  已回应=%lu  已执行动作=%lu\r\n",
+                      (unsigned long)s_rx_frames,
+                      (unsigned long)s_dup_drop,
+                      (unsigned long)s_resp_cnt,
+                      (unsigned long)s_exec_cnt);
+    Bsp_Serial_Printf("  调试台回显(echo)=%s   作业就绪(做过0x02)=%s\r\n",
+                      s_echo_on ? "on" : "off",
+                      s_ready_armed ? "是" : "否");
+    Bsp_Serial_Printf("  重传窗口=%ums\r\n", (unsigned)COMM_DUP_WINDOW_MS);
+    Bsp_Serial_Printf("  回应状态码: OK=0x%02X BUSY=0x%02X ERR_CMD=0x%02X ERR_EXEC=0x%02X DONE=0x%02X\r\n",
+                      (unsigned)COMM_ST_OK, (unsigned)COMM_ST_BUSY,
+                      (unsigned)COMM_ST_ERR_CMD, (unsigned)COMM_ST_ERR_EXEC,
+                      (unsigned)COMM_ST_DONE);
+    Bsp_Serial_Printf("\r\n");
+
+    App_Comm_DumpTable();
+}

@@ -1,0 +1,384 @@
+/**
+ * @file    bsp_serial.c
+ * @brief   板级驱动：双串口收发。
+ *
+ * ==================================================================
+ * 两路串口的分工（**同时工作**）
+ * ------------------------------------------------------------------
+ *   USART1  PA9=TX / PB7=RX    <-> 电脑（调试输出 / 命令行）
+ *   USART6  PG14=TX / PG9=RX   <-> 香橙派（6 字节指令帧）
+ *
+ * ⚠️ C 板外壳丝印是**错位的**，别按丝印接：
+ *     丝印 "UART2"（4pin）才是实际 USART1；
+ *     丝印 "UART1"（3pin）实际是 USART6。
+ *
+ * 两路都是 115200 8N1。
+ *
+ * ==================================================================
+ * 设计说明
+ * ------------------------------------------------------------------
+ * 1) 两个端口用同一套 `Struct_SerialPort` 状态，靠 `huart->Instance`
+ *    在 HAL 回调里分发。原来是 BSP_SERIAL_PORT 宏二选一，导致
+ *    USART6 根本没被驱动 —— 接香橙派时必须两路同时可用。
+ *
+ * 2) 中断里**只塞环形缓冲**，不做任何解析。解析在任务上下文做。
+ *
+ * 3) `__io_putchar` **固定走 USART1**（调试台），不会被 USART6 抢走。
+ *
+ * 4) 发送是**阻塞**的（HAL_UART_Transmit 轮询）。
+ *    一行 50 字节 @115200 约 4.3ms —— 别在 1kHz 控制任务里打长字符串。
+ *
+ * 5) newlib 的 retarget lock 未实现时是空操作，所以打印用**互斥锁**
+ *    保护「格式化 + 发送」整段，避免多任务字符级交错。
+ */
+
+#include "bsp_serial.h"
+
+#include "usart.h"        /* huart1 / huart6 */
+#include "cmsis_os.h"
+#include "FreeRTOS.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+/* ==================================================================
+ * 端口描述
+ * ================================================================== */
+
+/** 单条输出缓冲。够放常规调试信息。 */
+#define BSP_SERIAL_TX_BUFSZ 192U
+
+/** 发送超时（ms）。取 100 足够，正常几毫秒就发完了。 */
+#define BSP_SERIAL_TX_TIMEOUT_MS 100U
+
+/** 调试台（USART1）接收缓冲：人工输入，128 够。 */
+#define SERIAL1_RX_BUFSZ 128U
+
+/** 香橙派（USART6）接收缓冲：帧 6 字节，取 256 防突发。 */
+#define SERIAL6_RX_BUFSZ 256U
+
+/** APB2 = 84MHz，84000000/115200 = 729.166 = 0x2D9 */
+#define BSP_SERIAL_BRR_EXPECT   0x2D9U
+
+typedef struct
+{
+    UART_HandleTypeDef *huart;
+    USART_TypeDef      *instance;
+    const char         *name;
+
+    /* 接收环形缓冲（中断写、任务读） */
+    volatile uint8_t  *rx_buf;
+    uint16_t           rx_size;
+    volatile uint16_t  rx_head;
+    volatile uint16_t  rx_tail;
+
+    /* 单字节接收暂存：HAL_UART_Receive_IT 每次只收 1 字节 */
+    uint8_t            rx_byte;
+
+    volatile uint32_t  rx_total;
+    volatile uint32_t  rx_drop;
+} Struct_SerialPort;
+
+static volatile uint8_t  s_rx1_buf[SERIAL1_RX_BUFSZ];
+static volatile uint8_t  s_rx6_buf[SERIAL6_RX_BUFSZ];
+
+static Struct_SerialPort s_port1 =
+{
+    .huart = &huart1, .instance = USART1, .name = "USART1",
+    .rx_buf = s_rx1_buf, .rx_size = SERIAL1_RX_BUFSZ,
+    .rx_head = 0U, .rx_tail = 0U, .rx_byte = 0U,
+    .rx_total = 0U, .rx_drop = 0U,
+};
+
+static Struct_SerialPort s_port6 =
+{
+    .huart = &huart6, .instance = USART6, .name = "USART6",
+    .rx_buf = s_rx6_buf, .rx_size = SERIAL6_RX_BUFSZ,
+    .rx_head = 0U, .rx_tail = 0U, .rx_byte = 0U,
+    .rx_total = 0U, .rx_drop = 0U,
+};
+
+/* ==================================================================
+ * 打印互斥锁
+ * ------------------------------------------------------------------
+ * 为什么必须有：
+ *   printf 最终走 _write() -> __io_putchar()，是**逐字符**发送的。
+ *   而 newlib 的 retarget lock 在未实现 __retarget_lock_* 时是**空操作**，
+ *   所以两个任务同时打印会**字符级交错**，输出变成乱码。
+ *   这里用一把互斥锁把「格式化 + 发送」整段保护起来。
+ *
+ * 注意：osMutexAcquire 不能在中断里调用；本模块只供任务上下文使用。
+ * ================================================================== */
+static osMutexId_t s_tx_mutex = NULL;
+static volatile uint8_t s_mutex_ready = 0U;
+
+static char s_tx_buf[BSP_SERIAL_TX_BUFSZ];
+
+/* ==================================================================
+ * 端口通用操作
+ * ================================================================== */
+
+static void port_start_rx(Struct_SerialPort *p)
+{
+    p->rx_head  = 0U;
+    p->rx_tail  = 0U;
+    p->rx_total = 0U;
+    p->rx_drop  = 0U;
+
+    /* 挂上第一次接收；之后每次收满都在回调里自动续挂，形成常驻监听。 */
+    (void)HAL_UART_Receive_IT(p->huart, &p->rx_byte, 1U);
+}
+
+static int port_rx_pop(Struct_SerialPort *p, uint8_t *out)
+{
+    if (out == NULL)
+    {
+        return 0;
+    }
+    if (p->rx_tail == p->rx_head)
+    {
+        return 0;   /* 空 */
+    }
+
+    *out = p->rx_buf[p->rx_tail];
+    p->rx_tail = (uint16_t)((p->rx_tail + 1U) % p->rx_size);
+    return 1;
+}
+
+static void port_write(Struct_SerialPort *p, const uint8_t *buf, uint16_t len)
+{
+    if ((p == NULL) || (buf == NULL) || (len == 0U))
+    {
+        return;
+    }
+    (void)HAL_UART_Transmit(p->huart, (uint8_t *)buf, len,
+                            BSP_SERIAL_TX_TIMEOUT_MS);
+}
+
+/**
+ * 波特率自检：BRR 不对说明时钟树配错了，串口会乱码。
+ * 提前把原因打出来，省得对着乱码猜。
+ */
+static void port_check_brr(Struct_SerialPort *p)
+{
+    uint32_t brr = p->instance->BRR;
+    if (brr == BSP_SERIAL_BRR_EXPECT)
+    {
+        return;
+    }
+
+    char msg[120];
+    int n = snprintf(msg, sizeof(msg),
+                     "\r\n[bsp_serial] !! %s BRR=0x%03lX (expect 0x%03lX), "
+                     "波特率会不对\r\n",
+                     p->name,
+                     (unsigned long)brr,
+                     (unsigned long)BSP_SERIAL_BRR_EXPECT);
+    if (n > 0)
+    {
+        port_write(p, (const uint8_t *)msg, (uint16_t)n);
+    }
+}
+
+/* ==================================================================
+ * USART1：调试台
+ * ================================================================== */
+
+void Bsp_Serial_Init(void)
+{
+    /* 建锁。CubeMX 的 CMSIS_V2 默认已开 configUSE_MUTEXES。 */
+    if (s_tx_mutex == NULL)
+    {
+        s_tx_mutex = osMutexNew(NULL);
+    }
+    s_mutex_ready = (s_tx_mutex != NULL) ? 1U : 0U;
+
+    port_check_brr(&s_port1);
+}
+
+void Bsp_Serial_Write(const uint8_t *buf, uint16_t len)
+{
+    port_write(&s_port1, buf, len);
+}
+
+void Bsp_Serial_WriteString(const char *s)
+{
+    if (s == NULL)
+    {
+        return;
+    }
+    Bsp_Serial_Write((const uint8_t *)s, (uint16_t)strlen(s));
+}
+
+int Bsp_Serial_Printf(const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = vsnprintf(s_tx_buf, sizeof(s_tx_buf), fmt, ap);
+    va_end(ap);
+
+    if (n <= 0)
+    {
+        return n;
+    }
+
+    uint16_t len = (n < (int)sizeof(s_tx_buf)) ? (uint16_t)n
+                                               : (uint16_t)(sizeof(s_tx_buf) - 1U);
+
+    /* 整段加锁：避免与别的任务的输出逐字符交错 */
+    if (s_mutex_ready)
+    {
+        (void)osMutexAcquire(s_tx_mutex, osWaitForever);
+    }
+    port_write(&s_port1, (const uint8_t *)s_tx_buf, len);
+    if (s_mutex_ready)
+    {
+        (void)osMutexRelease(s_tx_mutex);
+    }
+
+    return n;
+}
+
+const char *Bsp_Serial_PortName(void)
+{
+    return s_port1.name;
+}
+
+uint32_t Bsp_Serial_Brr(void)
+{
+    return s_port1.instance->BRR;
+}
+
+uint32_t Bsp_Serial_BrrExpected(void)
+{
+    return BSP_SERIAL_BRR_EXPECT;
+}
+
+void Bsp_Serial_StartRx(void)
+{
+    port_start_rx(&s_port1);
+}
+
+int Bsp_Serial_RxPop(uint8_t *out)
+{
+    return port_rx_pop(&s_port1, out);
+}
+
+uint32_t Bsp_Serial_RxTotal(void)
+{
+    return s_port1.rx_total;
+}
+
+uint32_t Bsp_Serial_RxDropped(void)
+{
+    return s_port1.rx_drop;
+}
+
+/* ==================================================================
+ * USART6：香橙派
+ * ================================================================== */
+
+void Bsp_Serial6_Init(void)
+{
+    port_check_brr(&s_port6);
+}
+
+void Bsp_Serial6_StartRx(void)
+{
+    port_start_rx(&s_port6);
+}
+
+int Bsp_Serial6_RxPop(uint8_t *out)
+{
+    return port_rx_pop(&s_port6, out);
+}
+
+void Bsp_Serial6_Write(const uint8_t *buf, uint16_t len)
+{
+    port_write(&s_port6, buf, len);
+}
+
+uint32_t Bsp_Serial6_RxTotal(void)
+{
+    return s_port6.rx_total;
+}
+
+uint32_t Bsp_Serial6_RxDropped(void)
+{
+    return s_port6.rx_drop;
+}
+
+const char *Bsp_Serial6_PortName(void)
+{
+    return s_port6.name;
+}
+
+/* ==================================================================
+ * RX 完成回调（中断上下文）
+ * ------------------------------------------------------------------
+ * 按 `huart->Instance` **分发**到对应端口。
+ * 只做两件事：把字节塞进环形缓冲、挂上下一次接收。
+ * ⚠️ 不要在这里做解析或打印 —— 见文件顶部说明。
+ * ================================================================== */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    Struct_SerialPort *p;
+
+    if (huart->Instance == s_port1.instance)
+    {
+        p = &s_port1;
+    }
+    else if (huart->Instance == s_port6.instance)
+    {
+        p = &s_port6;
+    }
+    else
+    {
+        return;   /* 不是本模块管的串口 */
+    }
+
+    p->rx_total++;
+
+    uint16_t next = (uint16_t)((p->rx_head + 1U) % p->rx_size);
+    if (next == p->rx_tail)
+    {
+        p->rx_drop++;          /* 缓冲满，丢弃这个字节 */
+    }
+    else
+    {
+        p->rx_buf[p->rx_head] = p->rx_byte;
+        p->rx_head = next;
+    }
+
+    /* 续挂接收，保持常驻监听 */
+    (void)HAL_UART_Receive_IT(huart, &p->rx_byte, 1U);
+}
+
+/**
+ * @brief  newlib 的底层单字符输出 —— printf 的重定向点。
+ *
+ * syscalls.c 里的 _write() 会循环调用本函数，所以实现这一个就够了。
+ * 本函数是弱符号 __io_putchar 的强定义，链接时会覆盖默认实现。
+ *
+ * ⚠️ **固定走 USART1（调试台）** —— 不能被 USART6 抢走，
+ *    否则香橙派那边会收到一堆调试信息。
+ *
+ * ⚠️ `__attribute__((used))` 不能去掉：
+ *    Bsp_Serial_Printf() 直接调 vsnprintf，**不经过** printf -> _write -> __io_putchar
+ *    这条链。如果整个工程没有出现标准 printf() 调用，链接器的 --gc-sections
+ *    会把本函数当垃圾回收掉 —— 表现为「printf 编译通过但一个字都发不出来」。
+ *    (实测：去掉 used 后 nm 查不到 __io_putchar，_write 也不在符号表里。)
+ *
+ * ⚠️ 本函数**不加锁** —— 它可能被 HardFault 处理程序之类的异常上下文调用，
+ *    在那里调用 osMutexAcquire 会直接崩。需要线程安全请用 Bsp_Serial_Printf()。
+ */
+__attribute__((used))
+int __io_putchar(int ch)
+{
+    uint8_t c = (uint8_t)ch;
+    (void)HAL_UART_Transmit(&huart1, &c, 1U, BSP_SERIAL_TX_TIMEOUT_MS);
+    return ch;
+}
