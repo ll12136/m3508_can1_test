@@ -84,6 +84,8 @@ bool Motor_SetRelativeTarget(uint8_t index, int32_t offset_counts);
 bool Motor_CanSetRelativeTarget(uint8_t index);
 /* 持续单向旋转：rpm>0 一个方向，rpm<0 反方向，rpm==0 停在当前位置。 */
 bool Motor_SetSpinSpeed(uint8_t index, int16_t rpm);
+/* 就地在当前位置停住并保持（把目标改成当前编码器位置）。任务超时保护用。 */
+void Motor_HoldCurrentPosition(uint8_t index);
 /* 由 CAN 接收中断调用，按反馈 ID 分发到对应电机 */
 void Motor_OnCanFeedback(uint32_t id, const uint8_t data[8]);
 /* 每 1 ms 调用一次：跑两个电机的状态机，然后用一帧 0x200 同时下发两个电流 */

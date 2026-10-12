@@ -248,6 +248,16 @@ bool Motor_SetSpinSpeed(uint8_t index, int16_t rpm)
     return true;
 }
 
+/*
+ * 就地在当前位置停住并保持。
+ * 直接复用「转速设 0 = 停在当前位置」这条已经验证过的逻辑，
+ * 不再新写一套（任务超时保护用：机械卡住时别继续硬顶）。
+ */
+void Motor_HoldCurrentPosition(uint8_t index)
+{
+    (void)Motor_SetSpinSpeed(index, 0);
+}
+
 /* 单个电机的反馈解析（C620 0x201/0x202/... 格式相同）*/
 static void motor_on_feedback(uint8_t index, const uint8_t data[8])
 {

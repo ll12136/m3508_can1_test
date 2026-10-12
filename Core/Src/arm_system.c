@@ -3,6 +3,7 @@
 #include "motor_control.h"
 #include "servo_control.h"
 #include "app_peripherals.h"   /* 任务完成应答要往串口回字节 */
+#include "stm32f4xx_hal.h"     /* HAL_GetTick：超时计时 */
 
 /* 轴索引直接就是 motor[] 的下标 */
 #define ARM_AXIS_ARM     MOTOR_INDEX_ARM
@@ -121,8 +122,24 @@ static void apply_pose_servos(const volatile ArmPose *pose)
 }
 
 /*
+ * 任务超时：超过 APP_TASK_TIMEOUT_MS 还没做完 —— 直接软复位。
+ *
+ * 复位后一切从头开始：舵机回上电角度、机械臂自动回待机位（0x01），
+ * 并（默认 APP_DONE_REPORT_ON_BOOT = 1）回一个 0x66 给上位机，
+ * 主机看到重启后的这个 0x66 就知道板子复位过。
+ *
+ * 为什么选复位而不是"就地停住"：卡住的场景下继续上电也只是继续堵转，
+ * 复位能让系统回到一个确定的初始状态；而且复位前不用做任何清理。
+ * 「上一次是不是超时复位」由 arm_reset_by_timeout 记录（读 RCC 标志，见下方 Init）。
+ */
+static void task_timeout(void)
+{
+    NVIC_SystemReset();   /* 不返回 */
+}
+
+/*
  * 本次动作全部完成：回到空闲，并往串口回一个「任务完成」字节。
- * 例外：开机自动排的那次 0x01 不回（主机没发过这条命令）。
+ * 上电自动排的那次 0x01 是否回应答由 APP_DONE_REPORT_ON_BOOT 决定。
  */
 static void finish_command(void)
 {
@@ -137,6 +154,15 @@ static void finish_command(void)
 
 void ArmSystem_Init(void)
 {
+    /*
+     * 先判断上一次复位是不是「任务超时」引起的软复位。
+     * 超时是直接 NVIC_SystemReset()，RAM 全没了，只能靠 RCC 的复位标志：
+     * 软复位会把 SFTRSTF 置起来，而且只有掉电才清，所以这里读得到。
+     * 读完立刻清掉，免得下次上电误判。
+     */
+    arm_reset_by_timeout = (__HAL_RCC_GET_FLAG(RCC_FLAG_SFTRST) != 0U) ? 1U : 0U;
+    __HAL_RCC_CLEAR_RESET_FLAGS();
+
     arm_system = (ArmSystem){0};
     const bool self_test_passed = run_command_self_test();
     arm_system = (ArmSystem){0};
@@ -150,8 +176,13 @@ void ArmSystem_Init(void)
      * 舵机的上电姿态由 servo_boot_deg_1/2/3 决定，要一直保持到
      * 真正从串口收到命令为止。 */
     arm_system.skip_pose_servos = true;
-    /* 而且这一条不是主机发的，做完也不用回应答 */
-    arm_system.skip_done_report = true;
+    /* 上电这一次是程序自己排的队，不是上位机发的。
+     * 默认（APP_DONE_REPORT_ON_BOOT = 1）**照样回应答**：上位机一上电就能收到
+     * 一个 0x66，知道机械臂已经回到待机位、可以开始发命令了；
+     * 这也顺便解决了「上位机开机就发 0x01，但字节在串口初始化完之前丢了」。 */
+    arm_system.skip_done_report = (APP_DONE_REPORT_ON_BOOT == 0);
+    /* 超时计时从上电这次就开始算 */
+    arm_system.task_start_ms = HAL_GetTick();
 }
 
 void ArmSystem_OnCommandByte(uint8_t command)
@@ -170,6 +201,8 @@ void ArmSystem_OnCommandByte(uint8_t command)
         arm_system.accepted_commands++;
         /* 这是主机发来的命令，做完要回「任务完成」应答 */
         arm_system.skip_done_report = false;
+        /* 超时从这个时刻开始算（覆盖「一直没轮到执行」的情况） */
+        arm_system.task_start_ms = HAL_GetTick();
         return;
     }
 
@@ -193,6 +226,17 @@ void ArmSystem_ControlTick1ms(void)
     }
     if (Motor_AnyFault()) {
         ArmSystem_FaultStop(1U);
+        return;
+    }
+
+    /*
+     * 超时保护：只要还有任务没结束（排队等执行、或者正在动），
+     * 超过 APP_TASK_TIMEOUT_MS 就判超时。
+     * 「排队等执行」也算，否则电调一直没反馈时主机会永远等不到应答。
+     */
+    if ((arm_system.command_pending || arm_system.sequence_step != ARM_SEQ_IDLE) &&
+        (uint32_t)(HAL_GetTick() - arm_system.task_start_ms) >= APP_TASK_TIMEOUT_MS) {
+        task_timeout();
         return;
     }
 

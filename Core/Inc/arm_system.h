@@ -53,6 +53,8 @@ typedef struct {
     /* 上电时置 true：开机自动排的那次动作完成后**不往串口回应答**
      * （主机根本没发过这条命令）。收到串口命令后这个标志就清掉。 */
     volatile bool skip_done_report;
+    /* 本次任务的起始时刻(HAL_GetTick)，用来算超时；见 APP_TASK_TIMEOUT_MS */
+    volatile uint32_t task_start_ms;
 } ArmSystem;
 
 extern volatile ArmSystem arm_system;

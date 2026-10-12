@@ -102,6 +102,8 @@ static void servo_write_output(uint8_t index)
     const uint16_t pulse = millideg_to_pulse_us(&servo_config[index],
                                                 servo_output_millideg[index]);
     Servo_SetChannelPulseUs((ServoChannel)servo_config[index].channel, pulse);
+    /* 记下来，方便在 Ozone 里直接盯：它永远在 pulse_min~pulse_max 之间 */
+    servo_pulse_us[index] = pulse;
 }
 
 void Servo_SetTargetDeg(uint8_t index, int16_t deg)
@@ -109,8 +111,13 @@ void Servo_SetTargetDeg(uint8_t index, int16_t deg)
     if (index >= APP_SERVO_COUNT) {
         return;
     }
-    servo_target_deg[index] =
-        clamp_deg(deg, servo_config[index].min_deg, servo_config[index].max_deg);
+    const int16_t clamped = clamp_deg(deg, servo_config[index].min_deg,
+                                      servo_config[index].max_deg);
+    if (clamped != deg) {
+        /* 填的角度超出机械安全范围了：削掉，并记一笔，方便在 Ozone 里发现 */
+        servo_clamped_count[index]++;
+    }
+    servo_target_deg[index] = clamped;
 }
 
 int16_t Servo_GetTargetDeg(uint8_t index)
@@ -136,14 +143,18 @@ void Servo_Init(void)
      * 这里让每个通道起振时的比较值就已经是最终角度对应的脉宽，
      * 所以第一个完整脉冲就是初始角度，上电不会有多余动作。
      */
-    /* 1) 三个舵机的目标角度 / 输出角度都对齐到「上电初始角度」 */
+    /* 1) 三个舵机的目标角度 / 输出角度都对齐到「上电初始角度」
+     *    （同样按机械安全范围限幅，填超了也会记进 servo_clamped_count[]） */
     for (uint8_t i = 0U; i < APP_SERVO_COUNT; i++) {
-        const int16_t boot_deg = clamp_deg(*servo_boot_refs[i],
-                                           servo_config[i].min_deg,
-                                           servo_config[i].max_deg);
-        servo_output_millideg[i] = (int32_t)boot_deg * 1000;
-        servo_output_deg[i] = boot_deg;
-        servo_target_deg[i] = boot_deg;
+        const int16_t boot_deg = *servo_boot_refs[i];
+        const int16_t clamped = clamp_deg(boot_deg, servo_config[i].min_deg,
+                                          servo_config[i].max_deg);
+        if (clamped != boot_deg) {
+            servo_clamped_count[i]++;
+        }
+        servo_output_millideg[i] = (int32_t)clamped * 1000;
+        servo_output_deg[i] = clamped;
+        servo_target_deg[i] = clamped;
     }
 
     /* 2) 逐路算比较值：被舵机占用的通道用该舵机的初始角度，其余用中位脉宽 */
@@ -165,12 +176,24 @@ void Servo_Init(void)
             Error_Handler();
         }
     }
+
+    /* 4) 把每个舵机的实际脉宽记一份，方便在 Ozone 里直接盯（值不变，只是记录） */
+    for (uint8_t i = 0U; i < APP_SERVO_COUNT; i++) {
+        servo_write_output(i);
+    }
 }
 
 void Servo_ControlTick1ms(void)
 {
     for (uint8_t i = 0U; i < APP_SERVO_COUNT; i++) {
-        /* 全程用「千分之一度」做运算，避免整数除法把步进截断成 0 */
+        /*
+         * ⚠ 这里刻意用「线性插值」：角度是 0~max_deg 这条线段上的绝对位置，
+         *   直接朝目标直线走，**不做任何 mod 360 / 累加**，所以永远走最短的
+         *   那条直线路径，从 150° 回 0° 就是往回走 150°，不可能绕另一圈。
+         *   有机械限位的舵机也只能这么走：它的世界里「0~max」是一条线段，
+         *   不是圆圈，"绕短边"会撞进机械死区。
+         *   全程用千分之一度运算，避免整数除法把步进截断成 0。
+         */
         const int32_t target_md = (int32_t)servo_target_deg[i] * 1000;
         int32_t output_md = servo_output_millideg[i];
 

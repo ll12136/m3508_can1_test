@@ -11,27 +11,87 @@
 | 文件 | 放什么 |
 |---|---|
 | `Core/Inc/app_config.h` | 所有**常量**：运行模式、电机方向与减速比、位置环/速度环增益、限流、到位容差、舵机频率/脉宽/平滑速度 |
-| `Core/Src/app_config.c` | 所有**表和变量（初值）**：上电舵机初始位置 `servo_boot_deg_*`、**命令总表 `arm_poses[]`**（0x01~0x05 每条的大臂/小臂角度、先动/后动、三个舵机角度）、舵机接线与行程 `servo_config[]`、`arm_first_axis_mode` |
+| `Core/Src/app_config.c` | 所有**表和变量（初值）**：上电舵机初始位置 `servo_boot_deg_*`、**命令总表 `arm_poses[]`**（0x01~0x0B 每条的大臂/小臂角度、先动/后动、三个舵机角度）、舵机接线与行程 `servo_config[]`、`arm_first_axis_mode` |
 
-**命令总表**一条命令一行，五条命令一眼看完：
+**命令总表**一条命令一行，每条一眼看完（`arm_poses[]`，命令 0x01~0x0B）：
 
 ```c
 /*  大臂°           小臂°           先动轴               后动轴                 舵机 1/2/3°        命令 */
-{      0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {30, 10, 30} },  /* 0x01 待机 */
-{     80,           90,      MOTOR_INDEX_FOREARM, MOTOR_INDEX_ARM,     {60, 90, 90} },  /* 0x02 竖直 */
-{    120,          120,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {90, 90, 90} },  /* 0x03 夹取 */
-{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {90, 90, 90} },  /* 0x04 只动舵机 */
-{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {90, 90, 90} },  /* 0x05 只动舵机 */
+{      0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {160, 30, 30} },  /* 0x01 待机 */
+{     60,           90,      MOTOR_INDEX_FOREARM, MOTOR_INDEX_ARM,     {160,  0,  0} },  /* 0x02 竖直 */
+{    120,           90,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {160,  0,  0} },  /* 0x03 夹取 */
+{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {160, 30, 30} },  /* 0x04 只动舵机 */
+{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {160, 30, 30} },  /* 0x05 只动舵机 */
+{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {160, 30, 30} },  /* 0x06 只动舵机 */
+{ ARM_ANGLE_KEEP, ARM_ANGLE_KEEP, ARM_AXIS_NONE,  ARM_AXIS_NONE,       {160, 30, 30} },  /* 0x07 只动舵机 */
+{      0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {160, 30, 30} },  /* 0x08 整条姿态 */
+{      0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {160, 30, 30} },  /* 0x09 整条姿态 */
+{      0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {160, 30, 30} },  /* 0x0A 整条姿态 */
+{      0,            0,      MOTOR_INDEX_ARM,     MOTOR_INDEX_FOREARM, {160, 30, 30} },  /* 0x0B 整条姿态 */
 ```
 
-（`ARM_ANGLE_KEEP` = 这条不动这个轴；`ARM_AXIS_NONE` = 没有这个轴。）
+（`ARM_ANGLE_KEEP` = 这条不动这个轴；`ARM_AXIS_NONE` = 没有这个轴。
+ 命令号是**连续的字节**：0x01…0x09、0x0A、0x0B。）
 
-每条命令**执行完**（轴到位 + 舵机转到位）会往命令串口回一个「任务完成」字节，
-默认 `0x66`，改 `app_config.h` 第 1 节的 `APP_DONE_REPORT_BYTE` 即可。
+每条命令**执行完**（轴到位 + 舵机转到位）会往命令串口回一个 `0x66`；
+超过 `APP_TASK_TIMEOUT_MS`（默认 30 秒）没做完就**直接软复位**，
+复位后 `arm_reset_by_timeout` 会是 1，可以直接看出"刚才是超时重启的"。
 
 - `.h` 里的常量改完**要重新编译烧录**。
 - `.c` 里的表和变量都在 RAM 里、都是 `volatile`，可以在 **Ozone 里在线改**（改完发一次对应命令生效；上电初始角度按一下板子复位生效）。
 - 下面「电机方向标定」一节里写的路径已经过时：`MOTOR_DIRECTION_SIGN` 现在在 `Core/Inc/app_config.h` 的第 2 节。
+
+## 怎么自己加一条指令（只改 2 个地方，不用碰逻辑代码）
+
+命令分发、时序、完成应答、超时保护全是通用代码，加一条指令**只需要往表里加一行**。
+
+### 第 1 步：在命令总表末尾加一行
+
+文件：`Core/Src/app_config.c` → `arm_poses[]`
+
+```c
+ { ...原有的 11 行... },
+ { 30,   60,   MOTOR_INDEX_ARM,  MOTOR_INDEX_FOREARM, { 160, 30, 30 } },  /* 0x0C 我的新姿态 */
+```
+
+### 第 2 步：把命令条数 +1
+
+文件：`Core/Inc/app_config.h` → 第 1 节
+
+```c
+#define ARM_POSE_COUNT 12U      /* 原来是 11 */
+```
+
+改完重新编译烧录。命令 `0x0C` 立刻可用（串口 HEX 模式发单字节 `0C`）。
+
+### 那一行怎么写（三种类型）
+
+| 想要的效果 | 大臂° / 小臂° | 先动轴 / 后动轴 |
+|---|---|---|
+| **整条姿态**：两个轴依次动 + 舵机也动 | 都填角度 | `MOTOR_INDEX_ARM` / `MOTOR_INDEX_FOREARM`（谁先谁后自己排） |
+| **只动一个轴**（另一个别动） | 要动的填角度，不动的填 `ARM_ANGLE_KEEP` | 先动填要动的那个轴，后动填 `ARM_AXIS_NONE` |
+| **只动舵机**（两个轴都别动） | 两个都填 `ARM_ANGLE_KEEP` | 两个都填 `ARM_AXIS_NONE` |
+
+角度单位是**度**，正数 = 标定的正方向，基准是**各自的上电位置**；
+符号统一由 `app_config.h` 第 2 节的 `MOTOR_DIRECTION_SIGN` / `MOTOR_FOREARM_DIRECTION_SIGN` 决定。
+
+### ⚠ 注意：命令号必须连续
+
+`arm_poses[i]` 对应的命令号就是 `i + 1`。所以：
+
+- 想加 `0x0C` → 直接加一行、`ARM_POSE_COUNT` 改成 12 ✅
+- 想跳到 `0x20` → 中间 `0x0C`~`0x1F` 也得各占一行（不需要动的就填"只动舵机"或"整条姿态但角度都不变"），
+  并且 `ARM_POSE_COUNT` 要设成 `0x20 = 32`，否则那些字节会被当成无效命令忽略（计入 `ignored_bytes`）。
+
+### 可选：让调试脚本也显示新命令
+
+`tools/Read-MotorState.ps1` 里的 `$POSE_COUNT` 改成同一个数，读数时就会把新命令一起打出来。
+**这只是显示用，不改也不影响固件。**
+
+### 什么情况才需要改逻辑代码
+
+只有"不属于姿态表这条体系"的全新功能才需要动 `Core/Src/arm_system.c` 的
+`ArmSystem_OnCommandByte()`（命令分发）并新写处理函数。加姿态/加舵机动作都不需要。
 
 # 参考资料
 Robomaster C板： https://www.robomaster.com/zh-CN/products/components/general/development-board-type-c#downloads  

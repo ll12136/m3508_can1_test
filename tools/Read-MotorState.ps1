@@ -25,7 +25,7 @@ param(
 )
 
 $MOTOR_SIZE  = 112          # sizeof(MotorControl)
-$SYSTEM_SIZE = 28           # sizeof(ArmSystem)（末尾追加字段不影响前面偏移）
+$SYSTEM_SIZE = 32           # sizeof(ArmSystem)（末尾追加字段不影响前面偏移）
 
 # 变量地址每次都从 ELF 里查，避免改了代码以后地址变了还在读旧地址。
 $nm  = 'D:\CLT\STM32CubeCLT_1.18.0\GNU-tools-for-STM32\bin\arm-none-eabi-nm.exe'
@@ -53,14 +53,16 @@ if (Test-Path $elf) {
 }
 foreach ($needed in 'motor', 'arm_system', 'arm_first_axis_mode', 'arm_poses',
                    'servo_boot_deg_1', 'servo_boot_deg_2', 'servo_boot_deg_3',
-                   'servo_target_deg', 'servo_output_deg') {
+                   'servo_target_deg', 'servo_output_deg', 'servo_clamped_count',
+                   'servo_pulse_us', 'arm_reset_by_timeout') {
     if (-not $sym.ContainsKey($needed)) { throw "ELF 里找不到符号 $needed（先跑 tools\Build-AgentFirmware.ps1）" }
 }
 $MOTOR_BASE  = $sym['motor']
 $SYSTEM_BASE = $sym['arm_system']
 $MODE_BASE   = $sym['arm_first_axis_mode']
+$RESET_BASE  = $sym['arm_reset_by_timeout']
 $POSES_BASE  = $sym['arm_poses']
-$POSE_COUNT  = 5            # ARM_POSE_COUNT：0x01/0x02/0x03/0x04/0x05
+$POSE_COUNT  = 11           # ARM_POSE_COUNT：0x01~0x0B
 $POSE_SIZE   = 12           # sizeof(ArmPose) = int16+int16+u8(先动)+u8(后动)+int16[3]
 
 # 舵机相关的几个符号（各自独立命名，见 servo_control.c）。
@@ -72,6 +74,8 @@ $SERVO_FIELDS = @(
     @{ name = 'servo_boot_deg_3';  addr = $sym['servo_boot_deg_3'];  size = 2; el = 'int16' }
     @{ name = 'servo_target_deg';  addr = $sym['servo_target_deg'];  size = 6; el = 'int16x3' }
     @{ name = 'servo_output_deg';  addr = $sym['servo_output_deg'];  size = 6; el = 'int16x3' }
+    @{ name = 'servo_clamped_count'; addr = $sym['servo_clamped_count']; size = 6; el = 'uint16x3' }
+    @{ name = 'servo_pulse_us';    addr = $sym['servo_pulse_us'];    size = 6; el = 'uint16x3' }
 )
 $SERVO_LOW  = [uint32](($SERVO_FIELDS | ForEach-Object { $_.addr } | Measure-Object -Minimum).Minimum)
 $SERVO_HIGH = [uint32](($SERVO_FIELDS | ForEach-Object { $_.addr + $_.size } | Measure-Object -Maximum).Maximum)
@@ -154,12 +158,14 @@ try {
         $mraw = Invoke-Ocd $client ('mdw 0x{0:x8} {1}' -f $MOTOR_BASE, ($MOTOR_SIZE * 2 / 4))
         $araw = Invoke-Ocd $client ('mdw 0x{0:x8} {1}' -f $SYSTEM_BASE, ($SYSTEM_SIZE / 4))
         $draw = Invoke-Ocd $client ('mdw 0x{0:x8} 1' -f $MODE_BASE)
+        $rraw = Invoke-Ocd $client ('mdw 0x{0:x8} 1' -f $RESET_BASE)
         $praw = Invoke-Ocd $client ('mdw 0x{0:x8} {1}' -f $POSES_BASE, [int][math]::Ceiling($POSE_COUNT * $POSE_SIZE / 4.0))
         $spanWords = [int][math]::Ceiling(($SERVO_HIGH - $SERVO_LOW) / 4.0)
         $sraw = Invoke-Ocd $client ('mdw 0x{0:x8} {1}' -f $SERVO_LOW, $spanWords)
         $all = ConvertFrom-Mdw $mraw ($MOTOR_SIZE * 2)
         $arm = ConvertFrom-Mdw $araw $SYSTEM_SIZE
         $mode = (ConvertFrom-Mdw $draw 4)[0]
+        $resetByTimeout = (ConvertFrom-Mdw $rraw 4)[0]
         $poses = ConvertFrom-Mdw $praw ($POSE_COUNT * $POSE_SIZE)
         $servoBytes = ConvertFrom-Mdw $sraw ($spanWords * 4)
 
@@ -196,8 +202,16 @@ try {
             (I32 $arm 8), (I32 $arm 12), (U8 $arm 16), (U8 $arm 17), (I32 $arm 20)) `
             -ForegroundColor $(if ((I32 $arm 8) -eq 0) { 'Yellow' } else { 'Gray' })
         Write-Host ("              本次不动舵机={0}  本次不回应答={1}" -f (U8 $arm 24), (U8 $arm 26))
+        # task_start_ms 是 HAL_GetTick 的毫秒值，不能和电脑时间比，只能看它有没有在变
+        $taskStart = [BitConverter]::ToUInt32($arm, 28)
+        Write-Host ("              本次计时起点(HAL_GetTick)={0}" -f $taskStart)
         Write-Host ("  先动轴开关 arm_first_axis_mode={0} ({1})" -f $mode, `
             $(switch ($mode) { 1 { '强制大臂先动' } 2 { '强制小臂先动' } default { 'AUTO：按命令表里的先动/后动' } }))
+        if ($resetByTimeout -eq 1) {
+            Write-Host '  ⚠ 上一次是「任务超时」软复位（arm_reset_by_timeout=1）：刚才有任务 30 秒没做完' -ForegroundColor Red
+        } else {
+            Write-Host '  上一次复位：正常上电/其它原因（arm_reset_by_timeout=0）' -ForegroundColor DarkGray
+        }
 
         Write-Host '  ★ 命令总表 arm_poses[]（角度单位：度，相对该轴的上电位置）:'
         Write-Host '     命令    大臂°     小臂°     先动         后动         舵机 1/2/3°'
@@ -224,6 +238,14 @@ try {
             $o = [int]($f.addr - $SERVO_LOW)
             $vals = (0..2 | ForEach-Object { I16 $servoBytes ($o + $_ * 2) }) -join ', '
             Write-Host ("     {0,-18} = [{1}]" -f $f.name, $vals)
+        }
+        $clamped = (0..2 | ForEach-Object {
+            $o = [int]($sym['servo_clamped_count'] - $SERVO_LOW) + $_ * 2
+            [BitConverter]::ToUInt16($servoBytes, $o)
+        })
+        if (($clamped | Measure-Object -Sum).Sum -gt 0) {
+            Write-Host ("     ⚠ 有角度超出机械范围被削过！servo_clamped_count = [{0}]" -f ($clamped -join ', ')) -ForegroundColor Red
+            Write-Host '       → 去 app_config.c【三】把 servo_config[].min_deg/max_deg 改成机构实际能到的极限' -ForegroundColor Red
         }
 
         if ($s -lt $Samples - 1) { Start-Sleep -Milliseconds $IntervalMs }

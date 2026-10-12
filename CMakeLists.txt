@@ -38,6 +38,7 @@ set(SOURCES
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_uart.c
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_tim.c
     Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_tim_ex.c
+        Core/Inc/pid.h
 )
 
 # ⚠ 不要往上面加 Core/Src/main.c！
