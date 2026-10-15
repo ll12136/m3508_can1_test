@@ -336,6 +336,7 @@ static void do_set_state(Enum_Do_State next)
 #define DO_TICK_MS          10U       /* 调用周期 */
 
 /** 归零到位容差（rad）。比死区（小臂 0.052）略大，
+ *
  *  否则死区冻结时永远进不了容差。 */
 #define DO_ZERO_TOL_RAD     0.070f
 
