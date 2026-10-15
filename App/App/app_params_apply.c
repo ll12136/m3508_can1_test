@@ -42,6 +42,7 @@ void App_Params_Apply(void)
                                 g_params.slack_omega[i], g_params.slack_decay[i]);
 
         /* ===== 2. PID 环参数 ===== */
+
         App_Motor_SetAnglePid((Enum_App_Joint)i,
                               g_params.pid_kp[i], g_params.pid_ki[i],
                               g_params.pid_kd[i], g_params.pid_kf[i],
@@ -61,6 +62,7 @@ void App_Params_Apply(void)
     App_Wrist_SetCoef(g_params.wrist_k1, g_params.wrist_k2, g_params.wrist_bias_deg);
     App_Wrist_SetGain(g_params.wrist_gain);
     App_Wrist_Enable(g_params.wrist_auto_enable);
+
 
     /* ===== 4. 夹爪 ===== */
     (void)App_Grip_SetPos(0U, g_params.grip_front_rest_deg, g_params.grip_front_close_deg);
