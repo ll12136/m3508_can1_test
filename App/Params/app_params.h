@@ -69,6 +69,8 @@ typedef struct {
     /* ===== 5. 夹爪 ===== */
     float grip_front_rest_deg, grip_front_close_deg; /* 角度制 */
     float grip_rear_rest_deg,  grip_rear_close_deg;  /* 角度制 */
+    float grip_front_loose_deg;   /* 前爪松开位（度，比"松手位"更开）*/
+    float grip_rear_loose_deg;    /* 后爪松开位（度）*/
     float grip_strike_us[2];
     uint16_t grip_tap_out_ms, grip_tap_hit_ms, grip_tap_back_ms;
 

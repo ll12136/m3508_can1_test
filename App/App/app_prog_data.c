@@ -74,6 +74,24 @@ static const char *const s_names[PROG_POINT_COUNT] = { "A", "B", "C", "D", "E", 
 #define ACT_GRIP  PROG_ACT_GRIP
 #define ACT_OPEN  PROG_ACT_OPEN
 #define ACT_TAP   PROG_ACT_TAP    /* 拍打：张开 -> 拍下去 -> 回位 */
+#define ACT_LOOSE PROG_ACT_OPEN_LOOSE  /* ★ 松开（比 ACT_OPEN 更开，用 loose_deg）*/
+
+/* ==================================================================
+ * 共用坐标（改一处，B/C/D 全跟着变）
+ * ------------------------------------------------------------------
+ * ★ B/C/D 三个点的**入局 x 全都是 290** —— 它们在同一条竖直线上。
+ *   之前这个 290 在表里**重写了 13 遍**，改一次得改 13 处，
+ *   漏一处就会让那个点**偏出去**。
+ *
+ *   用宏后：改这里一行，三个点同时变。
+ * ================================================================== */
+#define X_BCD        310.0f   /* B / C / D 的入局 x（mm）*/
+
+/** B/C/D 的**回位点**（每条腿的第一个点和最后一个点都是它）。全表重复 6 次。
+ *
+ *  用法：写 `{P_HOME_BCD, G, ACT_NONE, 0U, 0U}` ——
+ *  它展开成 `{{X_BCD, 390.0f}, G, ...}`，正好是 `{pos, 走法, 动作, 停留, 停稳}`。 */
+#define P_HOME_BCD   {X_BCD, 390.0f}
 
 /* ==================================================================
  * 6 个抓取点位（每个都是一条完整的"去 -> 夹 -> 回 -> 松"闭环）
@@ -95,13 +113,13 @@ static const Struct_Prog_Leg s_legs[PROG_POINT_COUNT] = {
      .enabled = 1U},
 
     /* ================= B 点 ================= */
-    {.wp = {{{290.0f, 390.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 快速接近 */
-            {{290.0f, 300.0f}, L, ACT_GRIP, 1000U, 1U}, /* ★ 待填 夹取区 */
-            {{290.0f, 380.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 退回 */
-            {{200.0f, 380.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 安全位
-                                                         */
-            {{150.0f, 380.0f}, G, ACT_OPEN, 300U, 1U},  /* ★ 待填 退回 */
-            {{290.0f, 390.0f}, G, ACT_NONE, 0U, 0U}},
+    {.wp = {{P_HOME_BCD, G, ACT_NONE, 0U, 0U},         /* ★ 待填 快速接近 */
+            {{X_BCD, 280.0f}, L, ACT_GRIP, 1000U, 1U}, /* ★ 待填 夹取区 */
+            {{X_BCD, 380.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 退回 */
+            {{200.0f, 380.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 安全位
+                                                        */
+            {{150.0f, 380.0f}, G, ACT_OPEN, 300U, 1U}, /* ★ 待填 退回 */
+            {P_HOME_BCD, G, ACT_NONE, 0U, 0U}},
      .wp_n = 6U,
      .steps_per_seg = 20U,
      .enabled = 1U},
@@ -109,15 +127,15 @@ static const Struct_Prog_Leg s_legs[PROG_POINT_COUNT] = {
     /* ================= C 点 ================= */
     {.wp =
          {
-             {{290.0f, 390.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 快速接近 */
-             {{290.0f, 350.0f}, L, ACT_GRIP, 1000U, 1U}, /* ★ 待填 夹取区 */
-             {{290.0f, 400.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 退回 */
-             {{270.0f, 400.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 过渡 */
-             {{240.0f, 400.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 过渡 */
-             {{210.0f, 400.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 过渡 */
-             {{150.0f, 400.0f}, G, ACT_OPEN, 300U, 1U},  /* ★ 待填
-                                                            安全位（松手）*/
-             {{290.0f, 390.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 回位 */
+             {P_HOME_BCD, G, ACT_NONE, 0U, 0U},         /* ★ 待填 快速接近 */
+             {{X_BCD, 330.0f}, L, ACT_GRIP, 1000U, 1U}, /* ★ 待填 夹取区 */
+             {{X_BCD, 400.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 退回 */
+             {{270.0f, 400.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 过渡 */
+             {{240.0f, 400.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 过渡 */
+             {{210.0f, 400.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 过渡 */
+             {{150.0f, 400.0f}, G, ACT_OPEN, 300U, 1U}, /* ★ 待填
+                                                           安全位（松手）*/
+             {P_HOME_BCD, G, ACT_NONE, 0U, 0U},         /* ★ 待填 回位 */
          },
      .wp_n = 8U,
      .steps_per_seg = 20U,
@@ -126,21 +144,21 @@ static const Struct_Prog_Leg s_legs[PROG_POINT_COUNT] = {
     /* ================= D 点 ================= */
     {.wp =
          {
-             {{290.0f, 350.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 快速接近 */
-             {{290.0f, 250.0f}, L, ACT_GRIP, 300U, 1U}, /* ★ 待填 夹取区 */
-             {{290.0f, 350.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 退回 */
+             {{X_BCD, 350.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 快速接近 */
+             {{X_BCD, 230.0f}, L, ACT_GRIP, 300U, 1U},  /* ★ 待填 夹取区 */
+             {{X_BCD, 350.0f}, G, ACT_NONE, 0U, 0U},    /* ★ 待填 退回 */
              {{150.0f, 350.0f}, G, ACT_OPEN, 300U, 1U}, /* ★ 待填 安全位 */
-             {{290.0f, 390.0f}, G, ACT_NONE, 0U, 0U},
+             {P_HOME_BCD, G, ACT_NONE, 0U, 0U},
          },
      .wp_n = 5U,
      .steps_per_seg = 20U,
      .enabled = 1U},
 
     /* ================= 立柱中点 ================= */
-    {.wp = {{{400.0f, 350.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 快速接近 */
-            {{400.0f, 300.0f}, L, ACT_GRIP, 300U, 1U}, /* ★ 待填 夹取区 */
-            {{400.0f, 350.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 退回 */
-            {{180.0f, 370.0f}, G, ACT_OPEN, 300U, 1U}, /* ★ 待填 安全位 */
+    {.wp = {{{340.0f, 370.0f}, G, ACT_LOOSE, 0U, 0U},  /* ★ 待填 快速接近 */
+            {{340.0f, 290.0f}, L, ACT_GRIP, 300U, 1U}, /* ★ 待填 夹取区 */
+            {{340.0f, 370.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 退回 */
+            {{150.0f, 370.0f}, L, ACT_OPEN, 300U, 1U}, /* ★ 待填 安全位 */
             {{250.0f, 370.0f}, G, ACT_NONE, 0U, 0U}},
      .wp_n = 5U,
      .steps_per_seg = 20U,
@@ -148,12 +166,13 @@ static const Struct_Prog_Leg s_legs[PROG_POINT_COUNT] = {
 
     /* ================= 立柱环绕点 ================= */
     {.wp = {
-         {{250.0f, 370.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 快速接近 */
-         {{250.0f, 300.0f}, L, ACT_TAP, 300U, 0U},  /* ★ 待填 过渡 */
-         {{260.0f, 370.0f}, G, ACT_NONE, 300U, 1U}, /* ★ 待填 安全位 */
+         {{240.0f, 370.0f}, G, ACT_NONE, 0U, 0U},   /* ★ 待填 快速接近 */
+         {{240.0f, 300.0f}, L, ACT_NONE, 300U, 0U}, /* ★ 待填 过渡 */
+         {{200.0f, 260.0f}, G, ACT_TAP, 300U, 1U},  /* ★ 待填 安全位 */
+         {{240.0f, 370.0f}, G, ACT_NONE, 300U, 1U},
         
              },
-         .wp_n = 3U,
+         .wp_n = 4U,
          .steps_per_seg = 20U,
          .enabled = 1U},
 };

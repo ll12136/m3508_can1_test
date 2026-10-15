@@ -72,6 +72,7 @@ set(SOURCES
     App/App/app_comm_data.c
     App/App/app_params_apply.c
     App/Params/app_params.c
+        App/App/app_comm.c
 )
 
 # 当前入口是 RA 的 Core/Src/main.c + FreeRTOS（HAL_Init -> SystemClock_Config -> MX_*_Init -> osKernelInitialize -> MX_FREERTOS_Init -> osKernelStart）

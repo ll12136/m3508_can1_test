@@ -681,6 +681,12 @@ static void prog_do_action(void)
                               App_Prog_PointName(s_leg_idx), (unsigned)(s_wp_idx + 1U));
             break;
 
+        case PROG_ACT_OPEN_LOOSE:
+            App_Grip_DoLoose();
+            Bsp_Serial_Printf("   [%s #%u] 松开\r\n",
+                              App_Prog_PointName(s_leg_idx), (unsigned)(s_wp_idx + 1U));
+            break;
+
         case PROG_ACT_TAP:
             /* ★ 拍打是**非阻塞**的：这里只启动，
              *   时序由 App_Grip_TaskLoop() 推进，
@@ -899,7 +905,8 @@ void App_Prog_DumpPoint(uint8_t index)
         const char *mv = (w->move == PROG_MOVE_GOTO) ? "G" : "L";
         const char *act = (w->action == PROG_ACT_GRIP) ? "夹取" :
                           (w->action == PROG_ACT_OPEN) ? "松手" :
-                          (w->action == PROG_ACT_TAP)  ? "拍打" : "-";
+                          (w->action == PROG_ACT_TAP)  ? "拍打" :
+                          (w->action == PROG_ACT_OPEN_LOOSE) ? "松开" : "-";
 
         Bsp_Serial_Printf("  %u   %s   (", (unsigned)(p + 1U), mv);
         prog_pr("", w->pos.x, 0U);
@@ -952,7 +959,7 @@ void App_Prog_Dump(void)
     }
 
     Bsp_Serial_Printf("\r\n  走法: L=LINE(直线插补,经过不停)  G=GOTO(关节直达,停下等稳)\r\n");
-    Bsp_Serial_Printf("  动作: 夹=夹取  松=松手  拍=拍打  (空=纯路径点)\r\n");
+    Bsp_Serial_Printf("  动作: 夹=夹取  松=松手  拍=拍打  开=松开  (空=纯路径点)\r\n");
     Bsp_Serial_Printf("  改坐标: 编辑 App/App/app_prog_data.c 后重新烧录\r\n");
     Bsp_Serial_Printf("  命令: prog dry | prog run <0~%u> | prog runall | prog stop | prog pnt <n>\r\n",
                       (unsigned)(PROG_POINT_COUNT - 1U));

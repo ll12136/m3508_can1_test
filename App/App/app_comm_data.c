@@ -85,7 +85,10 @@ static const Struct_Comm_Cmd s_cmds[] = {
     {0x05U, COMM_ACT_RUN_POINT, 1U, 1U}, /* ★ = prog run 1（B 点）*/
     {0x06U, COMM_ACT_RUN_POINT, 2U, 1U}, /* ★ = prog run 2（C 点）*/
     {0x07U, COMM_ACT_RUN_POINT, 3U, 1U}, /* ★ = prog run 3（D 点）*/
-    {0x08U, COMM_ACT_ACTION, 0x00U, 1U}, /* ★ 已接 app_do 的 cmd08（走位 + 舵机）*/
+    {0x08U, COMM_ACT_ACTION,      0x00U, 1U},   /* ★ 已接 app_do 的 cmd08（走位 + 舵机）*/
+    /* 0x09 也是两级命令：
+     *   0x09 00 -> cmd09（走位 + 舵机）
+     *   0x09 01 -> cmd0901（抓取 = prog run 5　立柱环绕点）*/
     {0x09U, COMM_ACT_ACTION, 0x00U, 1U}, /* ★ 已接 app_do 的 cmd09（走位 + 舵机）*/
 };
 

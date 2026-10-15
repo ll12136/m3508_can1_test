@@ -75,6 +75,8 @@ App_Params_t g_params =
     .grip_front_close_deg = 202.5f,             /* ← app_grip.c:59（前爪夹取，角度制）*/
     .grip_rear_rest_deg   = 130.0f,             /* ← app_grip.c:63（后爪收起/松手，角度制）*/
     .grip_rear_close_deg  = 162.0f,             /* ← app_grip.c:63（后爪夹取，角度制）*/
+    .grip_front_loose_deg = 180.0f,             /* ← RA5 App/App/app_grip.c 的 s_grip[] 第 5 字段（loose_deg）*/
+    .grip_rear_loose_deg  = 140.0f,             /* ← RA5 App/App/app_grip.c 的 s_grip[] 第 5 字段（loose_deg）*/
     .grip_strike_us   = { 220.0f, 150.0f },      /* ← app_grip.c:59,63（strike_deg 初值，角度制，
                                                   * 代码中无对应脉宽标定值）*/
     .grip_tap_out_ms  = 250U,                    /* ← app_grip.c:79（GRIP_TAP_OUT_MS）*/

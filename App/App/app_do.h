@@ -69,6 +69,10 @@ extern "C" {
  *  非阻塞，执行器会等它跑完才进下一步。 */
 #define DO_CH_TAP          0xFCU
 
+/** 步骤级**松开**：两个爪一起到各自的 `loose_deg`（比松手更开）。
+ *  和 `DO_CH_REST_F/B` 的区别：那两个只动**单个**爪，这个**两个一起**。 */
+#define DO_CH_LOOSE        0xF9U
+
 /** 步骤级"夹爪回到 grip off 姿态"啃兵。
  *  实际角度**运行时从 app_grip 取**，不写死 ——
  *  避免"同一个位置两份数据"。
@@ -81,7 +85,36 @@ extern "C" {
 #define DO_CH_COUPLE_ON    0xFDU
 
 /** 不指定走位目标时，arm_x/arm_y 填这个值。 */
+/** 不指定走位目标时，arm_x/arm_y 填这个值。 */
 #define DO_NO_ARM    (-100000.0f)
+
+/** `Run_Point` 的"不委派"哨兵。
+ *
+ * ★ 用 **0** 而不是 0xFF，因为：
+ *   `Run_Point` 在结构体**末尾**，不写它的表项默认就是 0。
+ *   用 0 当"不委派"就**天然安全**；
+ *   用 0xFF 的话，所有旧表项默认成 0 —— 而 0 是合法点位（A 点），
+ *   会**误委派**到 `prog run 0`。
+ *
+ *   所以点位下标用 **1~6**（0x05=A ... 0x08 01=立柱中点）。 */
+#define DO_NO_POINT  0U
+
+/**
+ * @brief 走位目标 = **两个关节角直接归零**（不做逆解）。
+ *
+ * 填法：`arm_x = DO_ARM_ZERO`（`arm_y` 无用）
+ *
+ * 用途：**复位**。
+ *
+ * ★ 为什么复位要用它而不是坐标：
+ *   坐标走位 = 逆解 -> 关节角 -> 走位，中间隔着**运动学标定**。
+ *   编码器零点一变、或 offset 一改，同一个坐标就指向不同的物理位置，
+ *   "复位"就复不到原来那个姿态了（实测踩过：复位停在别的地方）。
+ *
+ *   直接归零 = **把两个关节角写成 0** ——
+ *   只要"标零点"是在折叠位做的，归零就必然回到折叠位。
+ *   **不依赖任何运动学参数**。 */
+#define DO_ARM_ZERO  (-200000.0f)
 
 /**
  * @brief 按数组**实际长度**算步骤数 —— 填表时用它，不要手填数字。
@@ -132,6 +165,7 @@ typedef struct
     uint8_t               Count;     /* 步数；**0 = 不跑舵机**
                                       * ⚠️ 别手填！用下面的 DO_STEPS() 宏，
                                       *    它按数组实际长度算，不会对不上。 */
+
     /* ---- 行为开关 ---- */
     uint8_t               Wait_Done;    /* 1 = 流程等它跑完；0 = 后台跑 */
     uint8_t               Zero_Arm;     /* 1 = 先执行标零（App_Motor_SetZero）*/
@@ -153,6 +187,26 @@ typedef struct
 
     /* ---- 收尾 ---- */
     uint8_t               Couple_After; /* 0=跑完关补偿  1=跑完开补偿  2=不动 */
+
+    /* ==================================================================
+     * ★ **直接委派给 `prog run <n>`**（n = 点位下标 0~5）
+     * ------------------------------------------------------------------
+     * 用途：某个子命令的流程和某个点位**完全一样**时，直接指过去 ——
+     *   而不用把那条路径**拄一遍**。路径数据只保留一份
+     *   （`app_prog_data.c` 的 `s_legs[]`），改一处两边同时生效。
+     *
+     *   例：`0x08 01`（抓取）= `prog run 4`（立柱中点）
+     *       -> `{ "cmd0801", DO_NO_ARM, DO_NO_ARM, NULL, 0U, 1U, 0U, 1U, 2U, 4U }`
+     *                                                              ↑ 末尾这个 4U
+     *
+     *   `DO_NO_POINT`(0) = 不委派，走本表的走位/舵机步骤。
+     *
+     * ⚠️⚠️ **必须放在结构体最后！**
+     *   踩过的坑：曾经把它插在 `Count` 后面，而表里的初始化顺序还是旧的 ——
+     *   所有字段**整体错位**，`cmd01` 的 `Wait_Done=1` 被当成了 `Run_Point`，
+     *   **"复位"变成了 "prog run 1"**。放在末尾就不会打断旧表项。
+     * ================================================================== */
+    uint8_t               Run_Point;
 } Struct_Do_Act;
 
 /* ==================================================================
@@ -173,7 +227,9 @@ typedef enum
     DO_ACT_CMD_06,       /* 0x06 复用 prog run 2（C 点）*/
     DO_ACT_CMD_07,       /* 0x07 复用 prog run 3（D 点）*/
     DO_ACT_CMD_08,       /* 0x08 点位任务（走位 + 舵机）*/
-    DO_ACT_CMD_09,       /* 0x09 ★ 待定 */
+    DO_ACT_CMD_08_01,    /* 0x08 01 抓取（= prog run 4）*/
+    DO_ACT_CMD_09,       /* 0x09 00 走位 + 舵机 */
+    DO_ACT_CMD_09_01,    /* 0x09 01 抓取（= prog run 5 立柱环绕点）*/
 
     /* ---- 上电 ---- */
     DO_ACT_BOOT,         /* 上电初始位置 */
@@ -198,7 +254,10 @@ void App_Do_Init(void);
  *
  * ⚠ 会**抢占**正在跑的动作（只清状态，不改角度）。
  */
-uint8_t App_Do_Run(Enum_Do_Act act);
+uint8_t App_Do_Run(Enum_Do_Act act, uint8_t sub);
+
+/** 不带子命令的调用（调试台 / 上电）。 */
+uint8_t App_Do_RunSimple(Enum_Do_Act act);
 
 /* ==================================================================
  * 推进与查询（周期任务里调）
@@ -250,7 +309,8 @@ uint8_t App_Do_GetStep(Enum_Do_Act act, uint8_t idx, Struct_Do_Step *out);
  * ================================================================== */
 
 /**
- * @brief 上电时该给某个舵机什么角度 —— 直接读 `g_params.servo_boot_deg`。
+ * @brief 上电时该给某个舵机什么角度 —— 读 `g_params.servo_boot_deg`
+ *        （App/Params/app_params.c）。
  *
  * ★ 用途：PWM 启动前的**预装载**。
  *   preload（App_Params_ApplyServoPreload）也读 g_params.servo_boot_deg，
@@ -260,6 +320,17 @@ uint8_t App_Do_GetStep(Enum_Do_Act act, uint8_t idx, Struct_Do_Step *out);
  * @return 该通道上电角度（度）；ch 越界返回 -1
  */
 float App_Do_BootDeg(uint8_t ch);
+
+/**
+ * @brief 这个动作是不是**委派给 prog**的（`Run_Point != 0`）。
+ *
+ * ★ 用途：委派型动作的"忙不忙"由 `App_Prog` 决定，
+ *   **完成回报必须走点位那条路** ——
+ *   app_do 那条路要求"先观察到忙、再观察到停"，
+ *   而委派动作可能在第一次轮询前就已经跑完 —— 那样 `DONE` **永远不会发出**。
+ *   （实测踩过：`0x0901` 有 OK、臂也真拍了，就是没 DONE。）
+ */
+uint8_t App_Do_DelegatesToProg(Enum_Do_Act act);
 
 /** 当前跑的是哪个动作；空闲返回 DO_ACT_COUNT。 */
 Enum_Do_Act App_Do_Current(void);

@@ -66,10 +66,11 @@ typedef enum
 /** 动作点到达后要执行的舵机动作。 */
 typedef enum
 {
-    PROG_ACT_NONE = 0,    /* 不动夹爪（纯路径点）*/
-    PROG_ACT_GRIP = 1,    /* 夹取（闭合）*/
-    PROG_ACT_OPEN = 2,    /* 松手（张开）*/
-    PROG_ACT_TAP  = 3     /* **拍打**：张开 -> 拍下去 -> 回位（非阻塞）*/
+    PROG_ACT_NONE = 0,      /* 不动夹爪（纯路径点）*/
+    PROG_ACT_GRIP = 1,      /* 夹取（闭合）*/
+    PROG_ACT_OPEN = 2,      /* 松手（张开，用 open_deg）*/
+    PROG_ACT_TAP  = 3,      /* **拍打**：张开 -> 拍下去 -> 回位（非阻塞）*/
+    PROG_ACT_OPEN_LOOSE = 4 /* ★ **松开**：第二种张开角度（用 loose_deg，比 OPEN 更开）*/
 } Enum_Prog_Action;
 
 /**

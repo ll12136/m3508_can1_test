@@ -65,6 +65,8 @@ void App_Params_Apply(void)
     /* ===== 4. 夹爪 ===== */
     (void)App_Grip_SetPos(0U, g_params.grip_front_rest_deg, g_params.grip_front_close_deg);
     (void)App_Grip_SetPos(1U, g_params.grip_rear_rest_deg,  g_params.grip_rear_close_deg);
+    (void)App_Grip_SetLoose(0U, g_params.grip_front_loose_deg);
+    (void)App_Grip_SetLoose(1U, g_params.grip_rear_loose_deg);
 
     /* ===== 5. 运动学 ===== */
     (void)App_Kin_Set(g_params.kin_l1, g_params.kin_l2, g_params.kin_l3,

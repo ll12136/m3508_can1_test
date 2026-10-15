@@ -41,6 +41,15 @@ typedef struct
     float    open_deg;       /* "松手/收起"角度（度）*/
     float    close_deg;      /* 夹取角度（度）*/
     float    strike_deg;     /* 拍打到位角度（度）*/
+
+    /* ★ **松开位**：第二种张开角度。
+     *
+     * 为什么要它：现有的 `open_deg` **不适用所有地方** ——
+     *   某些抓取点需要张得更开（避开工件/台面）。
+     *   `OPEN` 不受影响，两者独立。
+     *
+     * ⚠️ 放在**结构体末尾**（不打断旧字段序）。 */
+    float    loose_deg;
 } Struct_Grip;
 
 /* ★ 实机标定值——**角度制**。
@@ -52,15 +61,15 @@ typedef struct
  * strike_deg = **拍打到位角度**，现场用 `grip strike 0 <度>` 调。
  *   ⚠️ 拍打**只用前爪**（见 App_Grip_Tap），后爪的 strike_deg 不参与。
  *
- * 字段顺序：通道, 松手/收起, 夹取, 拍打 */
+ * 字段顺序：通道, 松手/收起, 夹取, 拍打, **松开位** */
 static Struct_Grip s_grip[2] =
 {
-    /* 前爪 CH2：松手 168.5 / 夹取 202.5 / 拍打 210 */
-    { BSP_SERVO_CH2, 168.5f, 202.5f, 220.0f },
+    /* 前爪 CH2：松手 168.5 / 夹取 202.5 / 拍打 220 / 松开 150 */
+    { BSP_SERVO_CH2, 168.5f, 202.5f, 220.0f, 180.0f },
     /* 后爪 CH3：收起 130 / 夹取 162
      *   —— 它**参与**夹取和放下（open_deg 就是"收起位"），
      *      只有**拍打**不用它。 */
-    { BSP_SERVO_CH3, 130.0f, 162.0f, 150.0f },
+    { BSP_SERVO_CH3, 130.0f, 162.0f, 150.0f, 140.0f },
 };
 
 static Enum_App_Grip s_state = APP_GRIP_OPEN;
@@ -116,11 +125,14 @@ void App_Grip_Do(Enum_App_Grip action)
 
     for (uint8_t i = 0U; i < 2U; i++)
     {
-        /* 两个爪都参与：
-         *   夹取 -> close_deg（前 202.5 / 后 162）
-         *   放下 -> open_deg （前 168.5 / 后 130） */
-        float deg = (action == APP_GRIP_CLOSE) ? s_grip[i].close_deg
-                                               : s_grip[i].open_deg;
+        /* 三态：
+         *   CLOSE      -> close_deg（前 202.5 / 后 162）
+         *   OPEN       -> open_deg （前 168.5 / 后 130）
+         *   OPEN_LOOSE -> loose_deg（前 150 / 后 115）★ 更开 */
+        float deg;
+        if (action == APP_GRIP_CLOSE)          { deg = s_grip[i].close_deg; }
+        else if (action == APP_GRIP_OPEN_LOOSE) { deg = s_grip[i].loose_deg; }
+        else                                    { deg = s_grip[i].open_deg; }
         grip_apply_ch(i, deg);
     }
 }
@@ -246,6 +258,39 @@ void App_Grip_GetStrike(uint8_t ch, float *strike_deg)
     *strike_deg = s_grip[ch].strike_deg;
 }
 
+void App_Grip_DoLoose(void)
+{
+    App_Grip_Do(APP_GRIP_OPEN_LOOSE);
+}
+
+float App_Grip_LooseDeg(uint8_t ch)
+{
+    return (ch > 1U) ? 0.0f : s_grip[ch].loose_deg;
+}
+
+uint8_t App_Grip_SetLoose(uint8_t ch, float loose_deg)
+{
+    if (ch > 1U)
+    {
+        return 1U;
+    }
+    if ((loose_deg < 0.0f) || (loose_deg > 270.0f))
+    {
+        return 1U;
+    }
+    s_grip[ch].loose_deg = loose_deg;
+    return 0U;
+}
+
+void App_Grip_GetLoose(uint8_t ch, float *loose_deg)
+{
+    if ((ch > 1U) || (loose_deg == NULL))
+    {
+        return;
+    }
+    *loose_deg = s_grip[ch].loose_deg;
+}
+
 uint8_t App_Grip_SetPos(uint8_t ch, float open_deg, float close_deg)
 {
     if (ch > 1U)
@@ -310,28 +355,30 @@ void App_Grip_Dump(void)
     Bsp_Serial_Printf("--- 夹爪（前爪 CH2 / 后爪 CH3）---\r\n");
     Bsp_Serial_Printf("  当前状态: %s\r\n",
                       (s_state == APP_GRIP_CLOSE) ? "夹取" : "放下");
-    Bsp_Serial_Printf("  通道  名称  放下/收起   夹取      拍打      当前\r\n");
+    Bsp_Serial_Printf("  通道  名称  放下/收起   松开      夹取      拍打      当前\r\n");
 
     for (uint8_t i = 0U; i < 2U; i++)
     {
         char o[12], c[12], k[12], n[12];
 
-        App_Console_FmtF(o, (int)sizeof(o), s_grip[i].open_deg,  1U);
-        App_Console_FmtF(c, (int)sizeof(c), s_grip[i].close_deg, 1U);
-        App_Console_FmtF(k, (int)sizeof(k), s_grip[i].strike_deg, 1U);
-        App_Console_FmtF(n, (int)sizeof(n),
+        char lo[12];
+        App_Console_FmtF(o,  (int)sizeof(o),  s_grip[i].open_deg,  1U);
+        App_Console_FmtF(lo, (int)sizeof(lo), s_grip[i].loose_deg, 1U);
+        App_Console_FmtF(c,  (int)sizeof(c),  s_grip[i].close_deg, 1U);
+        App_Console_FmtF(k,  (int)sizeof(k),  s_grip[i].strike_deg, 1U);
+        App_Console_FmtF(n,  (int)sizeof(n),
                          Bsp_Servo_GetAngle(s_grip[i].servo), 1U);
 
         /* 拍打只用前爪 -> 后爪那一列打 "-" */
         if (i == (uint8_t)GRIP_CH_FRONT)
         {
-            Bsp_Serial_Printf("  %-4s  %s  %5s度    %5s度   %5s度   %5s度\r\n",
-                              Bsp_Servo_Name(s_grip[i].servo), names[i], o, c, k, n);
+            Bsp_Serial_Printf("  %-4s  %s  %5s度    %5s度   %5s度   %5s度   %5s度\r\n",
+                              Bsp_Servo_Name(s_grip[i].servo), names[i], o, lo, c, k, n);
         }
         else
         {
-            Bsp_Serial_Printf("  %-4s  %s  %5s度    %5s度   %5s     %5s度\r\n",
-                              Bsp_Servo_Name(s_grip[i].servo), names[i], o, c,
+            Bsp_Serial_Printf("  %-4s  %s  %5s度    %5s度   %5s度   %5s     %5s度\r\n",
+                              Bsp_Servo_Name(s_grip[i].servo), names[i], o, lo, c,
                               "不用", n);
         }
     }
@@ -339,7 +386,8 @@ void App_Grip_Dump(void)
 
     Bsp_Serial_Printf("  标定: grip cfg <0前|1后> <放下/收起度> <夹取度>\r\n");
     Bsp_Serial_Printf("        grip strike 0 <度>        改前爪拍打位\r\n");
+    Bsp_Serial_Printf("        grip loose <0前|1后> <度>    改松开位\r\n");
     Bsp_Serial_Printf("  验证: grip on = 夹取   grip off = 放下   grip tap = 拍打\r\n");
-    Bsp_Serial_Printf("  拍打**只用前爪**；夹取/放下**两个爪都用**\r\n");
+    Bsp_Serial_Printf("  拍打**只用前爪**；夹取/放下/松开**两个爪都用**\r\n");
     Bsp_Serial_Printf("  后爪收起位 = s_grip[1].open_deg（130 度）\r\n");
 }

@@ -14,6 +14,7 @@
 #include "app_grip.h"
 #include "app_prog.h"
 #include "app_do.h"
+#include "app_params.h"      /* g_params.servo_boot_deg */
 #include "bsp_comm.h"
 #include "app_comm.h"
 #include "app_comm_data.h"   /* App_Comm_BootPulse */
@@ -103,6 +104,25 @@ void App_System_Init(void)
     }
 
     Bsp_Servo_Init();
+
+    /* ★ 上电角一致性保护：逐个通道比较 g_params.servo_boot_deg[i]
+     *   与 App_Do_BootDeg(i) —— 保留"两份拷贝不能悄悄不一致"的保证。
+     *   一致时不打印；不一致才告警（用 App_Console_FmtF，禁止 %f）。 */
+    for (uint8_t i = 0U; i < BSP_SERVO_COUNT; i++)
+    {
+        float from_params = g_params.servo_boot_deg[i];
+        float from_func   = App_Do_BootDeg((Enum_Bsp_Servo)i);
+
+        if (from_params != from_func)
+        {
+            char a[16], b[16];
+            App_Console_FmtF(a, (int)sizeof(a), from_params, 1U);
+            App_Console_FmtF(b, (int)sizeof(b), from_func, 1U);
+            Bsp_Serial_Printf("⚠ 上电角不一致 CH%u: g_params=%s 表=%s\r\n",
+                              (unsigned)(i + 1U), a, b);
+        }
+    }
+
     Bsp_Servo_DumpPulse("PWM 启动后");
 
     /* 电机：CAN + M3508 对象。默认失能，需 `motor on` 才输出电流。 */

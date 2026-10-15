@@ -23,8 +23,9 @@ extern "C" {
 /** 夹爪动作。 */
 typedef enum
 {
-    APP_GRIP_OPEN  = 0,   /* 松手（张开） */
-    APP_GRIP_CLOSE = 1    /* 夹取（闭合） */
+    APP_GRIP_OPEN  = 0,   /* 松手（张开，用 open_deg） */
+    APP_GRIP_CLOSE = 1,   /* 夹取（闭合） */
+    APP_GRIP_OPEN_LOOSE = 2  /* ★ **松开**（用 loose_deg，比 OPEN 更开）*/
 } Enum_App_Grip;
 
 /** 初始化：启动后停在"张开"位置（安全，不会夹住东西）。 */
@@ -48,6 +49,32 @@ uint8_t App_Grip_SetPos(uint8_t ch, float open_deg, float close_deg);
 
 /** 读回配置。任一指针可为 NULL。 */
 void App_Grip_GetPos(uint8_t ch, float *open_deg, float *close_deg);
+
+/* ==================================================================
+ * ★ **松开位**（open-loose）
+ * ------------------------------------------------------------------
+ * 第二种张开角度。现有的 `APP_GRIP_OPEN` **不适用所有地方**，
+ *   某些抓取点需要张得更开。两者**独立**，互不影响。
+ *
+ *   一个字节级提示：它跟 OPEN 一样**两个爪一起动**（用各自的 loose_deg）。
+ * ================================================================== */
+
+/** 启动"松开"（两个爪一起，各自用 loose_deg）。 */
+void App_Grip_DoLoose(void);
+
+/** 该通道的松开角度（度）。 */
+float App_Grip_LooseDeg(uint8_t ch);
+
+/**
+ * @brief 标定松开位。
+ * @param ch         0 = 前爪(CH2)，1 = 后爪(CH3)
+ * @param loose_deg  松开角度（度，0~270）
+ * @return 0 = 成功，1 = 参数非法
+ */
+uint8_t App_Grip_SetLoose(uint8_t ch, float loose_deg);
+
+/** 读回松开位。 */
+void App_Grip_GetLoose(uint8_t ch, float *loose_deg);
 
 /* ==================================================================
  * 拍打（tap）

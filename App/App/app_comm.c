@@ -57,6 +57,16 @@ static uint8_t  s_ready_armed = 0U;
 /* 抓取点位跑完后的异步回报（极简，不引入新状态机） */
 static uint8_t  s_do_pending       = 0U;   /* 1 = 等 app_do 动作跑完 */
 static uint8_t  s_do_pending_cmd   = 0U;   /* 要回报的命令 ID */
+
+/** ★ 要回报的**动作槽位**。
+ *
+ * 为什么要存起来：以前报告时用 `App_Do_Current()` 取当前动作，
+ * 但 `do_finish()` 里**先调了 `do_idle()`** ——
+ * 等轮询到的时候 `s_cur_act` 已经是 `DO_ACT_COUNT` 了。
+ * 于是 `do_report()` 里的 `act == DO_ACT_CMD_02` **永远不成立**，
+ * `s_ready_armed` 永远置不上 —— 0x05/06/07 就一直被拒。
+ * （实测踩过。）*/
+static Enum_Do_Act s_do_pending_act = DO_ACT_COUNT;
 static uint8_t  s_do_was_running   = 0U;   /* 是否见过它真正跑起来 */
 static uint8_t  s_grab_pending     = 0U;   /* 1 = 等抓取跑完 */
 static uint8_t  s_grab_pending_cmd = 0U;   /* 要回报的命令 ID */
@@ -187,9 +197,15 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
                  *   app_do。已删除。 */
                 case 0x0800U: act = DO_ACT_CMD_08;    break;
                 case 0x0900U: act = DO_ACT_CMD_09;    break;
+                /* ★ 子命令：0x08 01 / 0x09 01 是独立的动作槽位（拉取）*/
+                case 0x0801U: act = DO_ACT_CMD_08_01; break;
+                case 0x0901U: act = DO_ACT_CMD_09_01; break;
                 default:
+                    /* ⚠️ 这里必须打 **sub**（帧里的第 3 字节），
+                     *   不能打 c->param（命令表里的占位值，永远是 0）
+                     *   —— 不然日志会误导（实测踩过）。 */
                     Bsp_Serial_Printf(">> 无此动作 CMD=0x%02X SUB=0x%02X\r\n",
-                                      (unsigned)c->cmd_id, (unsigned)c->param);
+                                      (unsigned)c->cmd_id, (unsigned)sub);
                     respond(COMM_ST_ERR_EXEC, c->cmd_id);
                     return 1U;
             }
@@ -201,7 +217,7 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
                 return 1U;
             }
 
-            if (App_Do_Run(act) == 0U)
+            if (App_Do_Run(act, sub) == 0U)
             {
                 respond(COMM_ST_ERR_EXEC, c->cmd_id);
                 return 1U;
@@ -212,7 +228,29 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
             /* 先回 OK；跑完由 TaskLoop 回报 DONE */
             respond(COMM_ST_OK, c->cmd_id);
 
+            /* ★★ 委派型动作（0x08 01 / 0x09 01）：**走"点位"那条完成回报路径**。
+             *
+             * 为什么不能走 app_do 那条：
+             *   它要求"先观察到忙（s_do_was_running=1）、再观察到停"。
+             *   而委派的活在 `App_Prog` 里，**可能在第一次轮询前就已经跑完**
+             *   —— 那样 `s_do_was_running` 永远置不上，**`DONE` 永远不发**。
+             *   （现场实测：`0x0901` 收到 OK、臂也真拍了，就是没 DONE。）
+             *
+             * 点位那条路只看 `App_Prog_IsRunning()` 的**当前值**，
+             * 拿到就回 DONE —— 不依赖"曾经观察到过忙"，靠谱得多。
+             * `s_grab_was_running = 1U` 直接置位：动作已经启动了，不用再等。 */
+            if (App_Do_DelegatesToProg(act) != 0U)
+            {
+                s_do_pending       = 0U;   /* 占不到 app_do 那条路 */
+                s_do_was_running   = 0U;
+                s_grab_pending_cmd = c->cmd_id;
+                s_grab_pending     = (c->need_resp != 0U) ? 1U : 0U;
+                s_grab_was_running = 1U;   /* ★ 已启动 -> 直接置位 */
+                return 2U;
+            }
+
             s_do_pending_cmd = c->cmd_id;
+            s_do_pending_act = act;   /* ★ 存起动作 ID，回报时用 */
             s_do_was_running = 0U;
             /* 动作可能瞬间就完成（空动作 / 只标零），所以立刻查一次 */
             s_do_pending = (App_Do_Busy() != 0U) ? 1U : 0U;
@@ -401,7 +439,7 @@ void App_Comm_TaskLoop(void)
         }
         else if (s_do_was_running != 0U)
         {
-            do_report(s_do_pending_cmd, App_Do_Current());
+            do_report(s_do_pending_cmd, s_do_pending_act);   /* ★ 用存下的，不查当前 */
             s_do_pending     = 0U;
             s_do_was_running = 0U;
         }

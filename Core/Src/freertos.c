@@ -257,7 +257,7 @@ void StartArmHouseTask(void *argument)
 
   /* 上电即把舵机摆到**初始位置** —— 现在是 app_do 的 'boot' 动作。
    * 不动机械臂、不抓取。 */
-  (void)App_Do_Run(DO_ACT_BOOT);
+  (void)App_Do_RunSimple(DO_ACT_BOOT);
 
   for (;;)
   {

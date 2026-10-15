@@ -17,6 +17,7 @@
 #include "app_wrist.h"
 #include "app_grip.h"   /* App_Grip_RestDeg */
 #include "app_motor.h"
+#include "dvc_m3508.h"   /* Dvc_M3508_Get */
 #include "app_prog.h"
 #include "app_params.h" /* g_params.servo_boot_deg：上电位唯一来源 */
 
@@ -24,7 +25,8 @@
 
 #include <stddef.h>          /* NULL */
 #include <string.h>          /* strcmp */
-#include <stdio.h>           /* snprintf */
+#include <stdio.h>
+#include <math.h>        /* fabsf */           /* snprintf */
 
 /* ================================================================== */
 /* ★★★ 要填的表 ★★★                                                   */
@@ -42,19 +44,23 @@
  * ★ deg 列**仅供参考** —— 上电位唯一来源是 `g_params.servo_boot_deg`
  *   （App/Params/app_params.c）。`App_Do_BootDeg()` 直接读它，
  *   preload（`App_Params_ApplyServoPreload`）也读它，两者同源。
+ *   ⚠️ 本表 deg 列的角度**必须与 `g_params.servo_boot_deg` 一致** ——
+ *   **改上电角度请改 `g_params`**，不要改这里的 deg 列。
  *   本表只保留 **时序 ms**（boot 动作各步保持时间）。
- *   ⚠️ 改上电位请改 g_params.servo_boot_deg，不要改这里的 deg 列。
  *
- * 历史坑：deg 列曾与 g_params.servo_boot_deg 两份拷贝漂移
- *   （后爪 54 vs 130 差 76 度导致上电来回摆），现已收口到 g_params。 */
+ * ⚠️ 后爪**上电是 54 度**，跟它的"松手位"（app_grip 的 130 度）**不是一回事**：
+ *     上电 54 度  = 收得很紧的初始姿态
+ *     松手 130 度 = 夹取动作完成后放开的姿态
+ *   前爪两处一致（168 ≈ 松手位 168.5）。 */
 static const Struct_Do_Step s_step_boot[] = {
     { 0U,            143.0f, 500U },   /* 腕关节（= 联动 bias）*/
     { DO_CH_REST_B,   54.0f, 300U },   /* 后爪：**上电 54 度**（≠ 松手位 130）*/
-    { DO_CH_REST_F,    168.0f, 300U },   /* 前爪：0 = 取 app_grip 松手位（168.5）*/
+    { DO_CH_REST_F,    168.0f, 300U },   /* 前爪：≈ 松手位 168.5 */
 };
 
 /**
- * @brief 上电时该给某个舵机什么角度 —— 直接读 g_params.servo_boot_deg。
+ * @brief 上电时该给某个舵机什么角度 —— 直接读 `g_params.servo_boot_deg`
+ *        （App/Params/app_params.c）。
  *
  * ★ 为什么要这个函数：
  *   TIM1 启动那一刻的 compare 值决定舵机收到的**第一个脉冲**。
@@ -62,8 +68,9 @@ static const Struct_Do_Step s_step_boot[] = {
  *   224ms 后再被拉到另一个位置 —— **看起来就是"刚上电来回摆一下"**。
  *   （踩过：后爪预装载 130、boot 动作 54，差 76 度，摆得非常明显。）
  *
- *   现在 preload 与本函数都读 **g_params.servo_boot_deg 同一份数据**，
- *   物理上不可能不一致。
+ *   ★ **上电角度的唯一来源是 `App/Params/app_params.c` 的
+ *     `g_params.servo_boot_deg`** —— preload（`App_Params_ApplyServoPreload`）
+ *     与本函数都读它同一份数据，物理上不可能不一致。
  *
  * @param ch  BSP 通道（0=CH1 腕关节 1=CH2 前爪 2=CH3 后爪）
  * @return 该通道上电角度（度）；ch 越界返回 -1
@@ -90,7 +97,7 @@ static const Struct_Do_Step s_step_reset[] = {
     { DO_CH_COUPLE_OFF, 0.0f,   0U },   /* ① 先取消补偿 */
     { 0U, 143.0f, 500U },               /* ② 腕关节回 bias */
     { DO_CH_REST_B, 54.0f, 300U },       /* ③ 后爪：收起位 */
-    { DO_CH_REST_F, 0.0f, 300U },       /* ④ 前爪：grip off */
+    { DO_CH_REST_F, 175.0f, 300U },       /* ④ 前爪：grip off */
 };
 
 /* ---- 0x02 开始作业（立起）----
@@ -102,8 +109,8 @@ static const Struct_Do_Step s_step_reset[] = {
  *     · 后爪：0x02 拉到 130，把已经收起的后爪又拉出来
  *   改成哨兵后 `grip cfg` 一改，这里自动跟着变。 */
 static const Struct_Do_Step s_step_stand[] = {
-    { DO_CH_REST_B, 0.0f, 200U },   /* 后爪：保持收起位 */
-    { DO_CH_REST_F, 0.0f, 200U },   /* 前爪：grip off */
+    { 2U, 74.0f, 0U },   /* 后爪：保持收起位 */
+    { 1U, 175.0f, 200U },   /* 前爪：grip off */
 };
 
 /* ---- 0x03 00 到位任务（★ 待你填）---- */
@@ -206,7 +213,10 @@ static const Struct_Do_Act s_act_table[DO_ACT_COUNT] = {
      *   Arm_First=0：舵机段先跑。
      *   Couple_After=2：收尾不动补偿 —— 它在**步骤第 1 步**就关掉了，
      *   这样机械臂折叠全程补偿都是关的。 */
-    [DO_ACT_CMD_01]    = { "cmd01",  135.0f,    152.0f,    s_step_reset,     DO_STEPS(s_step_reset),  1U, 0U, 0U, 2U },  /* vmove */
+    /* 0x01 复位：★ **两个关节角直接归零**（DO_ARM_ZERO）。
+     *   不走逆解 -> 不依赖运动学标定，编码器零点变了也能回到折叠位。
+     *   （以前写坐标 (135,152)，编码器零点一变就复不回去了。）*/
+    [DO_ACT_CMD_01]    = { "cmd01",  DO_ARM_ZERO, 0.0f,    s_step_reset,     DO_STEPS(s_step_reset),  1U, 0U, 0U, 2U },
     /* 0x02 开始作业：★ **先立起来，再动夹爪，最后开补偿**
      *   Arm_First=1。机械臂先到位，夹爪再动作，避免半路碰到东西。 */
     [DO_ACT_CMD_02]    = { "cmd02",  270.0f,    350.0f,    s_step_stand,     DO_STEPS(s_step_stand),  1U, 0U, 1U, 1U },  /* vmove */
@@ -216,18 +226,25 @@ static const Struct_Do_Act s_act_table[DO_ACT_COUNT] = {
     [DO_ACT_CMD_03_01] = { "cmd0301",DO_NO_ARM, DO_NO_ARM, s_step_t3_servo,  DO_STEPS(s_step_t3_servo), 1U, 0U, 1U, 2U },
     /* 0x04 点位任务：先走位，到位后再动舵机
      *   Arm_First=1（默认，先走位）*/
-    [DO_ACT_CMD_04]    = { "cmd04",  370.0f,    390.0f,    s_step_c04,       DO_STEPS(s_step_c04),    1U, 0U, 1U, 2U },  /* vmove */
+    [DO_ACT_CMD_04]    = { "cmd04",  310.0f,    390.0f,    s_step_c04,       DO_STEPS(s_step_c04),    1U, 0U, 1U, 2U },  /* vmove */
     [DO_ACT_CMD_05]    = { "cmd05",  DO_NO_ARM, DO_NO_ARM, NULL,             0U,                      0U, 0U, 1U, 2U },
     [DO_ACT_CMD_06]    = { "cmd06",  DO_NO_ARM, DO_NO_ARM, NULL,             0U,                      0U, 0U, 1U, 2U },
     [DO_ACT_CMD_07]    = { "cmd07",  DO_NO_ARM, DO_NO_ARM, NULL,             0U,                      0U, 0U, 1U, 2U },
     /* 0x08 点位任务：先走位，到位后再动舵机
      *   ★ arm_x / arm_y 待你填（现在 DO_NO_ARM = 不走位，只跑舵机）
      *   填法例：把 DO_NO_ARM 换成 370.0f / 390.0f */
-    [DO_ACT_CMD_08]    = { "cmd08",  360.0f, 370.0f, s_step_c08,       DO_STEPS(s_step_c08),    1U, 0U, 1U, 2U },  /* vmove */
+    [DO_ACT_CMD_08]    = { "cmd08",  340.0f, 370.0f, s_step_c08,       DO_STEPS(s_step_c08),    1U, 0U, 1U, 2U },  /* vmove */
+    /* 0x08 01 抓取：**委派给 prog run 4**（立柱中点）
+     *   路径数据只在 app_prog_data.c 一份，改一处两边同时生效。
+     *   字段顺序：名字, 走位x, 走位y, 步骤, 步数, Run_Point, 等?, 标零?, 走位先?, 补偿 */
+    [DO_ACT_CMD_08_01] = { "cmd0801", DO_NO_ARM, DO_NO_ARM, NULL, 0U, 1U, 0U, 1U, 2U, 5U },
     /* 0x09 点位任务：先走位，到位后再动舵机
      *   ★ arm_x / arm_y 待你填（现在 DO_NO_ARM = 不走位，只跑舵机）
      *   填法例：把 DO_NO_ARM 换成 280.0f / 380.0f */
-    [DO_ACT_CMD_09]    = { "cmd09",  260.0f, 370.0f, s_step_c09,       DO_STEPS(s_step_c09),    1U, 0U, 1U, 2U },  /* vmove */
+    [DO_ACT_CMD_09]    = { "cmd09",  240.0f, 370.0f, s_step_c09,       DO_STEPS(s_step_c09),    1U, 0U, 1U, 2U },  /* vmove */
+    /* 0x09 01 抓取：**委派给 prog run 5**（立柱环绕点）
+     *   那个点里有 `ACT_TAP` 拍打动作。 */
+    [DO_ACT_CMD_09_01] = { "cmd0901", DO_NO_ARM, DO_NO_ARM, NULL, 0U, 1U, 0U, 1U, 2U, 6U },
     /* 上电：只摆舵机，不动机械臂 */
     [DO_ACT_BOOT]      = { "boot",   DO_NO_ARM, DO_NO_ARM, s_step_boot,      DO_STEPS(s_step_boot),   0U, 0U, 1U, 2U },
 };
@@ -242,6 +259,8 @@ typedef enum
     DO_ST_ARM_EN,     /* 使能电机 + 等 C620 反馈 */
     DO_ST_ARM_GO,     /* 启动走位 */
     DO_ST_ARM_WAIT,   /* 等机械臂到位 */
+    DO_ST_ZERO_SH,    /* 复位阶段一：**限速把大臂归零** */
+    DO_ST_ZERO_EL,    /* 复位阶段二：**限速把小臂归零** */
     DO_ST_STEP,       /* 跑舵机步骤 */
     DO_ST_COUPLE      /* 收尾：处理补偿开关 */
 } Enum_Do_State;
@@ -254,9 +273,68 @@ static uint8_t       s_step_done = 0U;
 static uint16_t      s_en_wait   = 0U;
 static uint32_t      s_arm_ms    = 0U;
 
+/** 诊断：App_Do_Run 被调用的次数。 */
+static uint32_t      s_run_calls = 0U;
+
+/** 归零限速用：**当前下发的目标角**（不是实际角）。
+ *  每拖一拍就往 0 挪一小步，避免一次性下发 0 导致全速冲。 */
+static float         s_ramp[2]   = { 0.0f, 0.0f };
+
+/**
+ * ★ **本次动作的"走位阶段已经做过"锁存标志**。
+ *
+ * 踩过的坑：`DO_ST_STEP` 里判断"舵机优先 + 还要走位"时
+ * 只看 `Arm_First == 0 && do_has_arm()`，**从不检查走位做过没有** ——
+ * 于是每次进 STEP 都又回 `ARM_EN`，形成**死循环**：
+ *     STEP -> ARM_EN -> ARM_GO -> ZERO_SH -> ZERO_EL -> STEP -> ARM_EN -> ...
+ * 实测现象：一直刷"归零 -> 大臂已归零 -> 归零完成"，复位永远跑不完。
+ *
+ * 有了它：走位只会做**一次**，做完就去 COUPLE 收尾。
+ */
+static uint8_t       s_arm_done = 0U;
+
+/** 1 = 本次动作委派给了 prog（完成判定要看 prog）。 */
+static uint8_t       s_delegated = 0U;
+
+/** 诊断：状态名字。 */
+static const char *do_state_name(Enum_Do_State st)
+{
+    static const char *n[] = { "IDLE", "ARM_EN", "ARM_GO", "ARM_WAIT",
+                               "ZERO_SH", "ZERO_EL", "STEP", "COUPLE" };
+    return ((uint32_t)st < 8U) ? n[st] : "?";
+}
+
+/** 诊断：记录状态变化并打印。 */
+static void do_set_state(Enum_Do_State next)
+{
+    if (next != s_state)
+    {
+        Bsp_Serial_Printf("# do: [%s] -> [%s]\r\n",
+                          do_state_name(s_state), do_state_name(next));
+        s_state = next;
+    }
+}
+
 #define DO_EN_SETTLE_MS     200U      /* 使能后等 C620 反馈 */
 #define DO_ARM_TIMEOUT_MS   20000U    /* 走位超时 */
 #define DO_TICK_MS          10U       /* 调用周期 */
+
+/** 归零到位容差（rad）。比死区（小臂 0.052）略大，
+ *  否则死区冻结时永远进不了容差。 */
+#define DO_ZERO_TOL_RAD     0.070f
+
+/** 归零限速（rad/s）。
+ *
+ * ★ 为什么要限：
+ *   `App_Motor_PosStart()` **没有速度限制** ——
+ *   目标离当前很远时，角度环 PID 会输出很大的目标角速度，
+ *   电机全速冲过去，**小臂会冲过软限位**（实测踩过）。
+ *
+ *   做法：不直接把目标设成 0，而是**每拍把目标向 0 靠一小步**。
+ *   误差始终很小 -> PID 不会饱和 -> 平稳慢速走。
+ *
+ *   0.35 rad/s 约 20 度/s：大臂 1.25 rad 约 3.6s，小臂 1.2 rad 约 3.4s。 */
+#define DO_ZERO_RATE_RAD_S  0.5f
 
 /* ================================================================== */
 /* 内部工具                                                            */
@@ -269,7 +347,25 @@ static uint8_t do_act_ok(Enum_Do_Act act)
 
 static uint8_t do_has_arm(const Struct_Do_Act *d)
 {
+    /* ★ DO_ARM_ZERO 也算"要走位"（走法是直接归零，不是坐标）*/
+    if (d->arm_x == DO_ARM_ZERO)
+    {
+        return 1U;
+    }
     return (d->arm_x > (DO_NO_ARM + 1.0f)) ? 1U : 0U;
+}
+
+/** 这个动作是不是"关节角直接归零"。 */
+/** 读某关节的**实际角度**（rad）。 */
+static float s_joint_angle(Enum_App_Joint joint)
+{
+    Struct_Dvc_M3508 *m = Dvc_M3508_Get((uint8_t)joint);
+    return (m != NULL) ? m->Now_Angle : 0.0f;
+}
+
+static uint8_t do_is_arm_zero(const Struct_Do_Act *d)
+{
+    return (d->arm_x == DO_ARM_ZERO) ? 1U : 0U;
 }
 
 static uint8_t do_apply_step(const Struct_Do_Act *def, uint8_t idx)
@@ -301,6 +397,18 @@ static uint8_t do_apply_step(const Struct_Do_Act *def, uint8_t idx)
     /* ★ "夹爪回到 grip off 姿态" ——
      *   角度**运行时从 app_grip 取**，不写死。
      *   这样 `grip cfg` 改了标定，上电/复位步骤也跟着变。 */
+    if (st->Ch == DO_CH_LOOSE)
+    {
+        /* 两个爪一起到松开位（app_grip 的 loose_deg）*/
+        App_Grip_DoLoose();
+        Bsp_Serial_Printf("# do: '%s' 第 %u 步 -> 夹爪松开"
+                          "（前爪 %.1f度 / 后爪 %.1f度）\r\n",
+                          def->Name, (unsigned)(idx + 1U),
+                          (double)App_Grip_LooseDeg(0U),
+                          (double)App_Grip_LooseDeg(1U));
+        return 1U;
+    }
+
     if (st->Ch == DO_CH_REST_F)
     {
         /* ★ 角度取法：步骤里写了非 0 就用它；
@@ -370,6 +478,53 @@ static uint8_t do_apply_step(const Struct_Do_Act *def, uint8_t idx)
     return 1U;
 }
 
+/**
+ * @brief 把某关节的目标角**每拍向 0 靠一小步**（限速）。
+ *
+ * ★ 关键：不直接 `PosStart(0)`（会全速冲），
+ *   而是把目标当前值往 0 挪 `max_step`，再下发。
+ *   误差始终≤ max_step，PID 不会全速输出。
+ *
+ * @return 1 = 已经在 0 上（到位）；0 = 还在挪
+ */
+static uint8_t do_ramp_to_zero(Enum_App_Joint joint, float max_step)
+{
+    float cur = s_ramp[joint];
+
+    if (cur > max_step)       { cur -= max_step; }
+    else if (cur < -max_step) { cur += max_step; }
+    else                      { cur = 0.0f; }
+
+    s_ramp[joint] = cur;
+    App_Motor_PosStart(joint, cur);
+
+    return (cur == 0.0f) ? 1U : 0U;
+}
+
+/**
+ * @brief 子命令 -> 另一个动作槽位。
+ *
+ * ★ 为什么要它：一条命令可以有多个子命令，
+ *   每个子命令是一个**独立的动作槽位**（可以有自己的走位/步骤）。
+ *
+ *   `0x08 00` -> DO_ACT_CMD_08     （走位 + 舵机）
+ *   `0x08 01` -> DO_ACT_CMD_08_01  （抓取 = prog run 4）
+ *
+ * @return 对应槽位；没有子命令则返回 DO_ACT_COUNT
+ */
+static Enum_Do_Act do_act_for_sub(Enum_Do_Act act, uint8_t sub)
+{
+    if ((act == DO_ACT_CMD_08) && (sub == 0x01U))
+    {
+        return DO_ACT_CMD_08_01;
+    }
+    if ((act == DO_ACT_CMD_09) && (sub == 0x01U))
+    {
+        return DO_ACT_CMD_09_01;
+    }
+    return DO_ACT_COUNT;
+}
+
 static void do_idle(void)
 {
     s_cur_act   = DO_ACT_COUNT;
@@ -378,6 +533,8 @@ static void do_idle(void)
     s_step_done = 0U;
     s_en_wait   = 0U;
     s_arm_ms    = 0U;
+    s_arm_done  = 0U;
+    s_delegated = 0U;
 }
 
 /* ================================================================== */
@@ -396,10 +553,27 @@ void App_Do_Init(void)
     s_step_tick = 0U;
 }
 
-uint8_t App_Do_Run(Enum_Do_Act act)
+uint8_t App_Do_Run(Enum_Do_Act act, uint8_t sub)
 {
     const Struct_Do_Act *d;
     uint8_t has_arm;
+
+    /* ★ 上电诊断：记录本函数被调用了多少次。
+     *   如果这个数字一直涨，说明**有人在反复调用**，
+     *   而不是执行器自己重启。 */
+    s_run_calls++;
+    Bsp_Serial_Printf("# do: App_Do_Run(第 %u 次调用) act=%u sub=%u\r\n",
+                      (unsigned)s_run_calls, (unsigned)act, (unsigned)sub);
+
+    /* ★ 两级命令：某些动作有子命令（0x08 00 / 0x08 01）。
+     *   子命令对应另一个槽位时，换过去。 */
+    {
+        Enum_Do_Act alt = do_act_for_sub(act, sub);
+        if (alt != DO_ACT_COUNT)
+        {
+            act = alt;
+        }
+    }
 
     if (do_act_ok(act) == 0U)
     {
@@ -410,6 +584,36 @@ uint8_t App_Do_Run(Enum_Do_Act act)
 
     d       = &s_act_table[act];
     has_arm = do_has_arm(d);
+
+    /* ---- ★ 委派给 prog run <n> ----
+     *   这个动作的流程就是某个点位的完整闭环时，
+     *   直接交给 app_prog 跑 —— 路径数据只保留一份。 */
+    if (d->Run_Point != DO_NO_POINT)
+    {
+        if (App_Prog_IsRunning() != 0U)
+        {
+            Bsp_Serial_Printf("# do: '%s' 机械臂正忙，拒绝\r\n", d->Name);
+            return 0U;
+        }
+
+        if (App_Motor_IsEnabled() == 0U)
+        {
+            App_Motor_Enable(1U);
+        }
+
+        if (App_Prog_Run((uint8_t)(d->Run_Point - 1U)) != 0U)
+        {
+            Bsp_Serial_Printf("# !! do: '%s' prog run %u 启动失败\r\n",
+                              d->Name, (unsigned)d->Run_Point);
+            return 0U;
+        }
+
+        Bsp_Serial_Printf("# do: '%s' 委派给 prog run %u（%s）\r\n",
+                          d->Name, (unsigned)d->Run_Point,
+                          App_Prog_PointName((uint8_t)(d->Run_Point - 1U)));
+        s_delegated = 1U;
+        return 1U;
+    }
 
     /* ---- 标零（0x00 专用）---- */
     if (d->Zero_Arm != 0U)
@@ -433,14 +637,29 @@ uint8_t App_Do_Run(Enum_Do_Act act)
         return 1U;
     }
 
-    /* ---- 重触发 = 抢占 ---- */
+    /* ---- 重触发处理 ---- */
     if (s_cur_act != DO_ACT_COUNT)
     {
-        if (s_cur_act != act)
+        if (s_cur_act == act)
         {
-            Bsp_Serial_Printf("# do: '%s' 被 '%s' 抢占\r\n",
-                              s_act_table[s_cur_act].Name, d->Name);
+            /* ★ **同一个动作正在跑 -> 忽略本次重触发，不要重启！**
+             *
+             * 踩过的坑：香橙派把同一帧重发（或调试台重复注入），
+             * 每次都会把序列**从头再来** —— 复位就永远跑不完，
+             * 串口一直刷"归零 -> 大臂已归零 -> 归零完成"。
+             *
+             * ⚠️ 重传屏蔽（500ms 窗口）挡不住间隔 >500ms 的重发，
+             *   所以必须在**这一层**做幂等。
+             *
+             * 想强行重跑：先 `do stop`（或等它跑完）再发。 */
+            Bsp_Serial_Printf("# do: '%s' 正在跑，忽略本次重触发（不重启）\r\n",
+                              d->Name);
+            return 1U;   /* 返回"已受理"，上层不会当失败 */
         }
+
+        Bsp_Serial_Printf("# do: '%s' 被 '%s' 抢占\r\n",
+                          s_act_table[s_cur_act].Name, d->Name);
+
         if (App_Prog_IsRunning() != 0U)
         {
             App_Prog_Stop();
@@ -452,6 +671,7 @@ uint8_t App_Do_Run(Enum_Do_Act act)
     s_step_done = 0U;
     s_en_wait   = 0U;
     s_arm_ms    = 0U;
+    s_arm_done  = 0U;   /* ★ 新动作：走位还没做 */
 
     {
         char xs[12], ys[12];
@@ -468,7 +688,7 @@ uint8_t App_Do_Run(Enum_Do_Act act)
             /* 走位优先 */
             Bsp_Serial_Printf("# do: 开始 '%s' -> 先走位到 (%s, %s)%s\r\n",
                               d->Name, xs, ys, has_step ? "，再动舵机" : "");
-            s_state = DO_ST_ARM_EN;
+            do_set_state(DO_ST_ARM_EN);
         }
         else if (has_step != 0U)
         {
@@ -483,13 +703,13 @@ uint8_t App_Do_Run(Enum_Do_Act act)
                 Bsp_Serial_Printf("# do: 开始 '%s'（%u 步舵机）\r\n",
                                   d->Name, (unsigned)d->Count);
             }
-            s_state = DO_ST_STEP;
+            do_set_state(DO_ST_STEP);
         }
         else
         {
             /* 只有走位 */
             Bsp_Serial_Printf("# do: 开始 '%s' -> 走位到 (%s, %s)\r\n", d->Name, xs, ys);
-            s_state = DO_ST_ARM_EN;
+            do_set_state(DO_ST_ARM_EN);
         }
     }
     return 1U;
@@ -550,25 +770,48 @@ void App_Do_TaskLoop(void)
             s_en_wait--;
             if (s_en_wait == 0U)
             {
-                s_state = DO_ST_ARM_GO;
+                do_set_state(DO_ST_ARM_GO);
             }
             break;
         }
 
         case DO_ST_ARM_GO:
         {
-            Struct_Prog_Pnt pt;
-            pt.x = d->arm_x;
-            pt.y = d->arm_y;
-
-            if (App_Prog_RunPath(&pt, 1U) != 0U)
+            /* ★ 复位：**两个关节角直接归零**，不走逆解。
+             *   不依赖运动学标定，编码器零点/偏角怎么变都能回到折叠位。 */
+            if (do_is_arm_zero(d) != 0U)
             {
-                Bsp_Serial_Printf("# !! do: '%s' 走位启动失败（不可达？）\r\n", d->Name);
-                do_idle();
+                /* ★ 归零：**从当前实际角开始挪**，不直接下发 0。
+                 *   顺序：**先大臂 -> 再小臂**（小臂先动会和台面/自身干涉）。 */
+                s_ramp[APP_JOINT_SHOULDER] = s_joint_angle(APP_JOINT_SHOULDER);
+                s_ramp[APP_JOINT_ELBOW]    = s_joint_angle(APP_JOINT_ELBOW);
+
+                {
+                    /* ⚠️ 不能用 %.2f —— nano.specs 砍掉了 %f，会打成空白 */
+                    char rs[12];
+                    App_Console_FmtF(rs, (int)sizeof(rs), DO_ZERO_RATE_RAD_S, 2U);
+                    Bsp_Serial_Printf("# do: '%s' 归零：**先大臂 -> 再小臂**，"
+                                      "限速 %s rad/s\r\n", d->Name, rs);
+                }
+                s_arm_ms = 0U;
+                do_set_state(DO_ST_ZERO_SH);
                 break;
             }
+
+            {
+                Struct_Prog_Pnt pt;
+                pt.x = d->arm_x;
+                pt.y = d->arm_y;
+
+                if (App_Prog_RunPath(&pt, 1U) != 0U)
+                {
+                    Bsp_Serial_Printf("# !! do: '%s' 走位启动失败（不可达？）\r\n", d->Name);
+                    do_idle();
+                    break;
+                }
+            }
             s_arm_ms = 0U;
-            s_state  = DO_ST_ARM_WAIT;
+            do_set_state(DO_ST_ARM_WAIT);
             break;
         }
 
@@ -600,12 +843,80 @@ void App_Do_TaskLoop(void)
             if ((d->Steps != NULL) && (d->Count != 0U) && (s_cur_step < d->Count))
             {
                 Bsp_Serial_Printf("# do: '%s' 到位 -> 开始舵机动作\r\n", d->Name);
-                s_state = DO_ST_STEP;
+                s_arm_done = 1U;   /* ★ 走位已完成 */
+                do_set_state(DO_ST_STEP);
             }
             else
             {
                 Bsp_Serial_Printf("# do: '%s' 到位（无后续舵机）\r\n", d->Name);
-                s_state = DO_ST_COUPLE;
+                do_set_state(DO_ST_COUPLE);
+            }
+            break;
+        }
+
+        /* ---- 复位阶段一：限速把**大臂**归零 ---- */
+        case DO_ST_ZERO_SH:
+        {
+            uint8_t done = do_ramp_to_zero(APP_JOINT_SHOULDER,
+                                           DO_ZERO_RATE_RAD_S * (DO_TICK_MS / 1000.0f));
+
+            s_arm_ms += DO_TICK_MS;
+
+            /* 限速挪完 + 实际误差也进容差 -> 进下一步 */
+            if ((done != 0U) &&
+                (fabsf(App_Motor_GetPosError(APP_JOINT_SHOULDER)) < DO_ZERO_TOL_RAD))
+            {
+                Bsp_Serial_Printf("# do: '%s' 大臂已归零 -> 开始小臂\r\n", d->Name);
+                s_arm_ms = 0U;
+                do_set_state(DO_ST_ZERO_EL);
+                break;
+            }
+
+            if (s_arm_ms >= DO_ARM_TIMEOUT_MS)
+            {
+                char a[16];
+                App_Console_FmtF(a, (int)sizeof(a),
+                                 App_Motor_GetPosError(APP_JOINT_SHOULDER), 4U);
+                Bsp_Serial_Printf("# !! do: '%s' 大臂归零 %ums 未完成"
+                                  "（残差 %s rad）\r\n",
+                                  d->Name, (unsigned)DO_ARM_TIMEOUT_MS, a);
+                do_idle();
+            }
+            break;
+        }
+
+        /* ---- 复位阶段二：限速把**小臂**归零 ---- */
+        case DO_ST_ZERO_EL:
+        {
+            uint8_t done = do_ramp_to_zero(APP_JOINT_ELBOW,
+                                           DO_ZERO_RATE_RAD_S * (DO_TICK_MS / 1000.0f));
+
+            s_arm_ms += DO_TICK_MS;
+
+            if ((done != 0U) &&
+                (fabsf(App_Motor_GetPosError(APP_JOINT_ELBOW)) < DO_ZERO_TOL_RAD))
+            {
+                char a0[16], a1s[16];
+                App_Console_FmtF(a0,  (int)sizeof(a0),
+                                 App_Motor_GetPosError(APP_JOINT_SHOULDER), 4U);
+                App_Console_FmtF(a1s, (int)sizeof(a1s),
+                                 App_Motor_GetPosError(APP_JOINT_ELBOW), 4U);
+                Bsp_Serial_Printf("# do: '%s' 归零完成"
+                                  "（残差 %s / %s rad）\r\n", d->Name, a0, a1s);
+                s_arm_done = 1U;   /* ★ 走位（归零）已完成 */
+                do_set_state(DO_ST_STEP);
+                break;
+            }
+
+            if (s_arm_ms >= DO_ARM_TIMEOUT_MS)
+            {
+                char a[16];
+                App_Console_FmtF(a, (int)sizeof(a),
+                                 App_Motor_GetPosError(APP_JOINT_ELBOW), 4U);
+                Bsp_Serial_Printf("# !! do: '%s' 小臂归零 %ums 未完成"
+                                  "（残差 %s rad）\r\n",
+                                  d->Name, (unsigned)DO_ARM_TIMEOUT_MS, a);
+                do_idle();
             }
             break;
         }
@@ -615,14 +926,13 @@ void App_Do_TaskLoop(void)
             if ((d->Steps == NULL) || (d->Count == 0U))
             {
                 /* 没步骤：舵机优先模式下还要去走位 */
-                if ((d->Arm_First == 0U) && (do_has_arm(d) != 0U) && (s_arm_ms == 0U))
+                if ((d->Arm_First == 0U) && (do_has_arm(d) != 0U) && (s_arm_done == 0U))
                 {
-                    s_arm_ms = 1U;   /* 标记"走位还没做"，避免来回跳 */
-                    s_state  = DO_ST_ARM_EN;
+                    do_set_state(DO_ST_ARM_EN);
                 }
                 else
                 {
-                    s_state = DO_ST_COUPLE;
+                    do_set_state(DO_ST_COUPLE);
                 }
                 break;
             }
@@ -648,15 +958,17 @@ void App_Do_TaskLoop(void)
             if (s_cur_step >= d->Count)
             {
                 /* ★ 舵机跑完了：如果这个动作是"舵机优先 + 还要走位"，
-                 *   现在才去走位；否则直接收尾。 */
-                if ((d->Arm_First == 0U) && (do_has_arm(d) != 0U))
+                 *   现在才去走位；否则直接收尾。
+                 *
+                 * ⚠️ **必须加 `s_arm_done == 0U`**！
+                 *   不然每次进 STEP 都回 ARM_EN -> 死循环。（见 s_arm_done 的注释）*/
+                if ((d->Arm_First == 0U) && (do_has_arm(d) != 0U) && (s_arm_done == 0U))
                 {
-                    s_arm_ms = 0U;
-                    s_state  = DO_ST_ARM_EN;
+                    do_set_state(DO_ST_ARM_EN);
                 }
                 else
                 {
-                    s_state = DO_ST_COUPLE;
+                    do_set_state(DO_ST_COUPLE);
                 }
                 break;
             }
@@ -679,6 +991,11 @@ void App_Do_TaskLoop(void)
 
 uint8_t App_Do_Busy(void)
 {
+    /* 委派给 prog 的动作，"忙"由 prog 决定 */
+    if ((s_cur_act != DO_ACT_COUNT) && (s_delegated != 0U))
+    {
+        return App_Prog_IsRunning();
+    }
     return (s_cur_act != DO_ACT_COUNT) ? 1U : 0U;
 }
 
@@ -801,6 +1118,20 @@ void App_Do_List(void)
     Bsp_Serial_Printf("  空动作(走位和步骤都没配) = 什么都不做、不阻塞流程\r\n");
 }
 
+uint8_t App_Do_DelegatesToProg(Enum_Do_Act act)
+{
+    if (do_act_ok(act) == 0U)
+    {
+        return 0U;
+    }
+    return (s_act_table[act].Run_Point != DO_NO_POINT) ? 1U : 0U;
+}
+
+uint8_t App_Do_RunSimple(Enum_Do_Act act)
+{
+    return App_Do_Run(act, 0x00U);
+}
+
 uint8_t App_Do_RunByName(const char *name)
 {
     if (name == NULL)
@@ -813,7 +1144,7 @@ uint8_t App_Do_RunByName(const char *name)
         const char *n = s_act_table[i].Name;
         if ((n != NULL) && (strcmp(n, name) == 0))
         {
-            return App_Do_Run((Enum_Do_Act)i);
+            return App_Do_Run((Enum_Do_Act)i, 0x00U);
         }
     }
 

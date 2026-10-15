@@ -652,6 +652,31 @@ static void console_exec(char *line)
                 App_Grip_Dump();
             }
         }
+        else if ((strcmp(a1, "loose") == 0) && (a2 != NULL) && (a3 != NULL))
+        {
+            /* grip loose <0前|1后> <度>   标定松开位 */
+            int32_t ch = atoi(a2);
+            if ((ch < 0) || (ch > 1))
+            {
+                Bsp_Serial_Printf("通道: 0=前爪 1=后爪\r\n");
+            }
+            else if (App_Grip_SetLoose((uint8_t)ch, strtof(a3, NULL)) != 0U)
+            {
+                Bsp_Serial_Printf(">> 角度非法（0~270）\r\n");
+            }
+            else
+            {
+                Bsp_Serial_Printf(">> %s 松开位 = %s 度\r\n",
+                                  (ch == 0) ? "前爪" : "后爪", a3);
+                App_Grip_Dump();
+            }
+        }
+        else if (strcmp(a1, "openl") == 0)
+        {
+            App_Grip_DoLoose();
+            Bsp_Serial_Printf(">> 松开（两个爪一起）\r\n");
+            App_Grip_Dump();
+        }
         else if (strcmp(a1, "tap") == 0)
         {
             App_Grip_Tap();
@@ -685,6 +710,8 @@ static void console_exec(char *line)
             Bsp_Serial_Printf("      grip cfg <0前|1后> <松手度> <夹取度>   标定\r\n");
             Bsp_Serial_Printf("      grip strike <0前|1后> <度>  标定拍打位\r\n");
             Bsp_Serial_Printf("      grip tap                   试一次拍打\r\n");
+            Bsp_Serial_Printf("      grip loose <0前|1后> <度>  标定松开位\r\n");
+            Bsp_Serial_Printf("      grip openl                 试一次松开\r\n");
         }
     }
     else if (strncmp(line, "open", 4) == 0)
@@ -958,8 +985,12 @@ static void console_exec(char *line)
                         Bsp_Serial_Printf(">> %s 超范围: %s 度（只接受 0~270）\r\n",
                                           Bsp_Servo_Name((Enum_Bsp_Servo)ch), val);
                         Bsp_Serial_Printf("   ⚠️ 现在参数是**角度**，不是脉宽\r\n");
-                        Bsp_Serial_Printf("      脉宽 1800us 对应 %.1f 度\r\n",
-                                           (1800.0f - 500.0f) / 2000.0f * 270.0f);
+                        {
+                            char d1800[12];
+                            App_Console_FmtF(d1800, (int)sizeof(d1800),
+                                             (1800.0f - 500.0f) / 2000.0f * 270.0f, 1U);
+                            Bsp_Serial_Printf("      脉宽 1800us 对应 %s 度\r\n", d1800);
+                        }
                     }
                     else
                     {
