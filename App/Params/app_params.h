@@ -29,9 +29,9 @@ typedef struct {
     float   pos_deadband_rad[2];  /* 死区：{0.017f, 0.052f} */
     float   pos_bias_rad[2];      /* 死区误差偏置：{0.0f, 0.045f} */
     float   hold_current[2];      /* 冻结保持电流：{0.0f, -400.0f} */
-    float   breakaway_up[2];      /* 起动电流（正） */
-    float   breakaway_down[2];    /* 起动电流（负） */
-    float   ff_offset[2];         /* 摩擦前馈偏置：{720.0f, 720.0f} */
+    float   breakaway_up[2];      /* 起动电流（+1 方向 = ang 增大 = 抬升）{720,720} */
+    float   breakaway_down[2];    /* 起动电流（-1 方向 = ang 减小 = 下落）{720,300 ←小臂已改} */
+    float   ff_offset[2];         /* ⚠️ 仅登记、未接线（实际生效的是 breakaway_up/down）*/
     float   brake_zone_rad[2];    /* 制动区 */
     float   brake_omega[2];       /* 制动角速度门限 */
     float   brake_current[2];     /* 制动电流 */

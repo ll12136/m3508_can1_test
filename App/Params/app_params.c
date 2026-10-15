@@ -21,12 +21,29 @@ App_Params_t g_params =
     .pos_bias_rad     = { 0.0f, 0.045f },        /* ← dvc_m3508.c:643（小臂实测多走 0.045）*/
     .hold_current     = { 0.0f, -400.0f },       /* ← dvc_m3508.c:661（大臂 0 自锁 / 小臂 -400 顶重力）*/
     .breakaway_up     = { 720.0f, 720.0f },      /* ← dvc_m3508.c:669（Break_Up）*/
-    .breakaway_down   = { 720.0f, 720.0f },      /* ← dvc_m3508.c:670（Break_Down）*/
-    .ff_offset        = { 720.0f, 720.0f },      /* ← dvc_m3508.c:669-670（摩擦前馈与 breakaway 同源，实测 ff=720）*/
+    .breakaway_down   = { 720.0f, 300.0f },      /* ★ 小臂 720 → **300**（2026-10-15 治"下落时下多"）
+                                                  * ← dvc_m3508.c:670（Break_Down = 朝 **ang 减小**方向，
+                                                  *   对小臂就是**下落**方向）
+                                                  * 为什么减小：前馈 720 与重力**同向**，等于往下多推一把
+                                                  * —— 这正是 dvc_m3508.c:664 注释当年写的坑
+                                                  *   "单一值 720 时抬升正常、回零过冲"，
+                                                  *   并给了调法"回程过冲 -> 减小 Break_Down"。
+                                                  * 取 300 = Adapt_Start 基线（ff 偏移=0）：下落方向
+                                                  * **不额外加前馈**，需要多少由自适应 + 制动去给。
+                                                  * 大臂仍 720：它减速比 268:1 自锁、方向相反，未发现问题。*/
+    .ff_offset        = { 720.0f, 720.0f },      /* ⚠️ **仅登记、未接线**（2026-10-15 核实）：
+                                                  * 实际生效的是 breakaway_up/down
+                                                  * （App_Params_Apply → App_Motor_SetBreakaway）。
+                                                  * 保留同值只为记录当年的现场 ff 值 720。*/
     .brake_zone_rad   = { 0.25f, 0.25f },        /* ← dvc_m3508.c:674（Brake_Zone）*/
-    .brake_omega      = { 0.30f, 0.30f },        /* ← dvc_m3508.c:675（Brake_Omega）*/
-    .brake_current    = { 400.0f, 400.0f },      /* ← dvc_m3508.c:687（Brake_Current）*/
-    .brake_gain       = { 200.0f, 200.0f },      /* ← dvc_m3508.c:688（Brake_Gain）*/
+    .brake_omega      = { 0.30f, 0.20f },        /* ★ 小臂 0.30 → **0.20**（2026-10-15）
+                                                  * ← dvc_m3508.c:675（Brake_Omega）
+                                                  * 更早进入制动：|err|<Brake_Zone 且 |ω| 超过它就拉。*/
+    .brake_current    = { 400.0f, 400.0f },      /* ← dvc_m3508.c:687（Brake_Current，底噪）*/
+    .brake_gain       = { 200.0f, 300.0f },      /* ★ 小臂 200 → **300**（2026-10-15）
+                                                  * ← dvc_m3508.c:688（Brake_Gain）
+                                                  * 速度越大制动力越大：ω=0.5 → 400+150=550（原 500）；
+                                                  * 上限仍是 Brake_Current×3 = 1200。*/
     .adapt_on         = { 1U, 1U },              /* ← dvc_m3508.c:703（Adaptive_Enabled，默认开启）*/
     .adapt_start      = { 300.0f, 300.0f },      /* ← dvc_m3508.c:704（Adapt_Start）*/
     .adapt_max        = { 1400.0f, 1400.0f },    /* ← dvc_m3508.c:708（Adapt_Max，安全帽）*/
