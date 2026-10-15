@@ -153,7 +153,7 @@ static void do_report(uint8_t cmd_id, Enum_Do_Act act)
      *   · 走位 / 归零：App_Motor_GetPosError() 进容差
      *     （归零 DO_ZERO_TOL_RAD = 0.070 rad）
      *   · 超时上限：走位 DO_ARM_TIMEOUT_MS = 20000ms、
-     *     点位停稳 PROG_SETTLE_TIMEOUT_MS = 5000ms
+     *     点位停稳 g_params.prog_settle_timeout_ms（默认 8000ms，运行时可变）
      *   · 舵机步骤：**三路舵机无位置反馈**（TIM1 开环输出），
      *     只能按每步的保持时间推断到位（s_step_* 第三列）
      * 未到位 / 超时 / 中止 -> App_Do_LastOk()==0

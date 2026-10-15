@@ -31,7 +31,13 @@ App_Params_t g_params =
     .adapt_start      = { 300.0f, 300.0f },      /* ← dvc_m3508.c:704（Adapt_Start）*/
     .adapt_max        = { 1400.0f, 1400.0f },    /* ← dvc_m3508.c:708（Adapt_Max，安全帽）*/
     .adapt_step       = { 1.5f, 1.5f },          /* ← dvc_m3508.c:709（Adapt_Step，1kHz 每拍加 1.5）*/
-    .adapt_stall_ms   = { 1500.0f, 1500.0f },    /* ← dvc_m3508.c:719（Adapt_Climb_Max_Ms，停爬判据）*/
+    .adapt_stall_ms   = { 3000.0f, 3000.0f },    /* ★ 原 1500 → **3000**（2026-10-15）
+                                                  * ← dvc_m3508.c:719（Adapt_Climb_Max_Ms，停爬判据）
+                                                  * 已接线（App_Params_Apply → App_Motor_SetAdaptStall），
+                                                  * **运行时生效**。
+                                                  * 为什么加大：小臂卡住时自适应补偿"连续爬 1.5s
+                                                  * 没动就停爬"→ 卡住状态会**自我锁定**直到走位超时；
+                                                  * 加长到 3s 给它更多机会顶过静摩擦。*/
     .slack_omega      = { 0.50f, 0.50f },        /* ← dvc_m3508.c:726（Slack_Omega）*/
     .slack_decay      = { 3.00f, 3.00f },        /* ← dvc_m3508.c:727（Slack_Decay）*/
 
@@ -116,8 +122,12 @@ App_Params_t g_params =
                                                   * 当前仍由编译期宏控制，待后续改造为运行时 */
     .prog_ticks_per_step = 5U,                   /* ← app_prog.c:48（PROG_TICKS_PER_STEP）
                                                   * 当前仍由编译期宏控制，待后续改造为运行时 */
-    .prog_settle_timeout_ms = 5000U,             /* ← app_prog.c:51（PROG_SETTLE_TIMEOUT_MS）
-                                                  * 当前仍由编译期宏控制，待后续改造为运行时 */
+    .prog_settle_timeout_ms = 8000U,             /* ★ 原 5000 → **8000**（2026-10-15）
+                                                  * ← app_prog.c（原 PROG_SETTLE_TIMEOUT_MS）
+                                                  * **已接线**：app_prog 现在直接读本字段
+                                                  * （运行时生效；配合 pos_retry_max 最多重跑 3 次）。
+                                                  * 为什么加大：小臂行程大（0→-1.725 rad）且抗重力，
+                                                  * 5s 内走不完最后十几度就被判超时中止。*/
     .jog_default_ms = 5000U,                     /* ← app_motor.c:35（APP_JOG_DEFAULT_MS）
                                                   * 当前仍由编译期宏控制，待后续改造为运行时 */
     .pos_retry_max = 3U,                         /* ★ 未到位时"重新跑到目标位置"的次数上限

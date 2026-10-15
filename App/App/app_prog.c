@@ -48,8 +48,11 @@
 /* 每步之间的间隔（house task 是 10ms）。和 `kin` 保持一致。 */
 #define PROG_TICKS_PER_STEP  5U
 
-/* 等到位的超时。超了就中止 —— 防止某点永远到不了而卡死。 */
-#define PROG_SETTLE_TIMEOUT_MS  5000U
+/* 等到位的超时。超了就**先重跑该点**（见 PROG_SETTLE 里的重试），
+ * 重试用尽才中止 —— 防止某点永远到不了而卡死。
+ *
+ * ★ 2026-10-15：**改从 `g_params.prog_settle_timeout_ms` 取**（运行时可变，
+ *   默认 8000ms），不再用编译期宏。改值只改 App/Params/app_params.c。 */
 
 #define PROG_MAX_SUB  PROG_MAX_WP
 
@@ -822,7 +825,25 @@ void App_Prog_TaskLoop(void)
             }
 
             s_settle_ms += 10U;
-            if (s_settle_ms >= PROG_SETTLE_TIMEOUT_MS)
+
+            /* ★ 诊断（2026-10-15 加）：停稳超过 2s 还在等时，每 1s 打一次当前误差 ——
+             *   用来区分"**在慢慢爬**（误差在变小）"和"**卡住不动**（误差不变）"。
+             *   cmd02 跑不完的成因就靠这一条判定。 */
+            if ((s_settle_ms >= 2000U) && ((s_settle_ms % 1000U) == 0U))
+            {
+                char d1[12], d2[12];
+                App_Console_FmtF(d1, (int)sizeof(d1),
+                                 App_Motor_GetPosError(APP_JOINT_SHOULDER), 3U);
+                App_Console_FmtF(d2, (int)sizeof(d2),
+                                 App_Motor_GetPosError(APP_JOINT_ELBOW), 3U);
+                Bsp_Serial_Printf(">> %s 点第 %u 个动作点：%ums 未到位"
+                                  "（误差 大臂=%s 小臂=%s rad；变小=慢，不变=卡）\r\n",
+                                  App_Prog_PointName(s_leg_idx),
+                                  (unsigned)(s_wp_idx + 1U),
+                                  (unsigned)s_settle_ms, d1, d2);
+            }
+
+            if (s_settle_ms >= g_params.prog_settle_timeout_ms)
             {
                 /* ★★ 未到位（编码器角 ≠ 目标角，App_Motor_IsPosArrived() 仍为 0）
                  *    -> **重新跑到这个位置**：把本动作点的运动队列**从头重发**
@@ -856,7 +877,7 @@ void App_Prog_TaskLoop(void)
                 Bsp_Serial_Printf(">> %s 点第 %u 个动作点未能在 %ums 内到位，中止\r\n",
                                   App_Prog_PointName(s_leg_idx),
                                   (unsigned)(s_wp_idx + 1U),
-                                  (unsigned)PROG_SETTLE_TIMEOUT_MS);
+                                  (unsigned)g_params.prog_settle_timeout_ms);
                 Bsp_Serial_Printf("   误差: 大臂=%s 小臂=%s rad\r\n", e1_s, e2_s);
 
                 /* 顺便把当前角也打出来，方便判断是"没走到"还是"坐标偏了" */
