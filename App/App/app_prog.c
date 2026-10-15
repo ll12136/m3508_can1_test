@@ -24,6 +24,7 @@
 #include "bsp_serial.h"
 #include "app_console.h"   /* App_Console_FmtF：不用 %f */
 #include "dvc_m3508.h"
+#include "app_params.h"    /* ★ g_params.pos_retry_max：未到位重跑次数上限 */
 
 #include <math.h>
 #include <stddef.h>        /* NULL */
@@ -124,6 +125,11 @@ static Struct_Prog_Sub s_chk_sub[PROG_MAX_SUB];
  */
 static uint8_t s_last_ok = 0U;
 
+/** ★ **本动作点的重跑次数**：未到位时"重新跑到这个位置"用掉了几次。
+ *  每到点成功即清零（供下一个点用）；整轮任务启动时也在
+ *  prog_reset_run_state() 里清 0。上限 = g_params.pos_retry_max。 */
+static uint8_t s_retry   = 0U;
+
 /**
  * 内部：把"本次运行"的全部状态清干净。
  *
@@ -146,6 +152,7 @@ static void prog_reset_run_state(void)
     s_sub_step   = 0U;
     s_q_wait     = 0U;
     s_last_ok    = 0U;
+    s_retry      = 0U;
 }
 
 void App_Prog_Init(void)
@@ -802,6 +809,7 @@ void App_Prog_TaskLoop(void)
         {
             if (App_Motor_IsPosArrived() != 0U)
             {
+                s_retry = 0U;   /* ★ 本动作点已到位置：重跑计数清零（给下一个点用）*/
                 if (prog_wp_has_action() != 0U)
                 {
                     s_phase = PROG_ACTION;
@@ -816,6 +824,26 @@ void App_Prog_TaskLoop(void)
             s_settle_ms += 10U;
             if (s_settle_ms >= PROG_SETTLE_TIMEOUT_MS)
             {
+                /* ★★ 未到位（编码器角 ≠ 目标角，App_Motor_IsPosArrived() 仍为 0）
+                 *    -> **重新跑到这个位置**：把本动作点的运动队列**从头重发**
+                 *       （s_sub_step/s_q_wait 清零后回到 PROG_MOVE），
+                 *       重跑次数上限 = g_params.pos_retry_max（0 = 不重跑）。
+                 *    次数用完仍不到位，才走下面的失败路径（s_last_ok 保持 0）。*/
+                if (s_retry < g_params.pos_retry_max)
+                {
+                    s_retry++;
+                    Bsp_Serial_Printf(">> %s 点第 %u 个动作点未到位 -> "
+                                      "第 %u 次重跑到该点\r\n",
+                                      App_Prog_PointName(s_leg_idx),
+                                      (unsigned)(s_wp_idx + 1U),
+                                      (unsigned)s_retry);
+                    s_sub_step  = 0U;
+                    s_q_wait    = 0U;
+                    s_settle_ms = 0U;
+                    s_phase     = PROG_MOVE;   /* 重发这一段 */
+                    break;
+                }
+
                 float e1 = App_Motor_GetPosError(APP_JOINT_SHOULDER);
                 float e2 = App_Motor_GetPosError(APP_JOINT_ELBOW);
 

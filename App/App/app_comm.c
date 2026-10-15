@@ -143,6 +143,30 @@ static void respond(uint8_t status, uint8_t cmd_id)
  * 这里只负责"完成时该改什么状态 + 回什么帧"。 */
 static void do_report(uint8_t cmd_id, Enum_Do_Act act)
 {
+    /* ==============================================================
+     * ★★ 发"完成回执"(DONE) 之前**再核实一次到位**
+     * --------------------------------------------------------------
+     * `OK` 已在上游受理时回过（语义不变 = **已受理**）；
+     * 这里决定的是 **DONE 发不发**。
+     *
+     * 到位判据（全部复用既有机制，不新增魔数）：
+     *   · 走位 / 归零：App_Motor_GetPosError() 进容差
+     *     （归零 DO_ZERO_TOL_RAD = 0.070 rad）
+     *   · 超时上限：走位 DO_ARM_TIMEOUT_MS = 20000ms、
+     *     点位停稳 PROG_SETTLE_TIMEOUT_MS = 5000ms
+     *   · 舵机步骤：**三路舵机无位置反馈**（TIM1 开环输出），
+     *     只能按每步的保持时间推断到位（s_step_* 第三列）
+     * 未到位 / 超时 / 中止 -> App_Do_LastOk()==0
+     *   -> 只回 ERR_EXEC，**不发 DONE**（也不再重复回 OK）
+     * ============================================================== */
+    if (App_Do_LastOk() == 0U)
+    {
+        Bsp_Serial_Printf(">> [到位核实] 动作 %u 未到位/超时 -> 回 ERR_EXEC，不发 DONE\r\n",
+                          (unsigned)act);
+        respond(COMM_ST_ERR_EXEC, cmd_id);
+        return;
+    }
+
     if (act == DO_ACT_CMD_02)
     {
         s_ready_armed = 1U;
@@ -225,7 +249,8 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
 
             s_exec_cnt++;
 
-            /* 先回 OK；跑完由 TaskLoop 回报 DONE */
+            /* 先回 OK（= **已受理**，语义不变）；跑完在发完成回执(DONE)之前
+             * **再核实一次到位**（见 do_report()）：未到位回 ERR_EXEC、不发 DONE。 */
             respond(COMM_ST_OK, c->cmd_id);
 
             /* ★★ 委派型动作（0x08 01 / 0x09 01）：**走"点位"那条完成回报路径**。
@@ -304,8 +329,8 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
             }
 
             s_exec_cnt++;
-            /* 抓取点位是**同步登记的**：这里回 OK，跑完由 check 回报。
-             * 用一个极简的标志，不引入新的状态机。 */
+            /* 抓取点位是**同步登记的**：这里回 OK（已受理，语义不变），
+             * 跑完由 TaskLoop 在发完成回执前核实到位（见抓取完成分支）。 */
             s_grab_pending_cmd = c->cmd_id;
             s_grab_pending     = (c->need_resp != 0U) ? 1U : 0U;
             break;
@@ -455,7 +480,18 @@ void App_Comm_TaskLoop(void)
         }
         else if (s_grab_was_running != 0U)
         {
-            respond(COMM_ST_DONE, s_grab_pending_cmd);
+            /* ★ 发完成回执前再核实一次到位：App_Prog_LastOk()
+             *   （1 = 正常到位跑完；0 = 路径展开失败 / 停稳超时 / 被中止）。
+             *   未到位 -> 只回 ERR_EXEC，**不发 DONE**（OK 已在受理时回过）。 */
+            if (App_Prog_LastOk() == 0U)
+            {
+                Bsp_Serial_Printf(">> [到位核实] 点位任务未到位/超时 -> 回 ERR_EXEC，不发 DONE\r\n");
+                respond(COMM_ST_ERR_EXEC, s_grab_pending_cmd);
+            }
+            else
+            {
+                respond(COMM_ST_DONE, s_grab_pending_cmd);
+            }
             s_grab_pending     = 0U;
             s_grab_was_running = 0U;
         }

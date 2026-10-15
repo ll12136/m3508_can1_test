@@ -296,6 +296,22 @@ static uint8_t       s_arm_done = 0U;
 /** 1 = 本次动作委派给了 prog（完成判定要看 prog）。 */
 static uint8_t       s_delegated = 0U;
 
+/** ★ **到位结果**：1 = 本次动作已确认到位完成；0 = 未完成 / 超时 / 被抢占 / 被取消。
+ *
+ *  用途：协议层（app_comm）在**发完成回执（DONE）之前**用它核实到位 ——
+ *        只看"不忙了"是不够的：走位超时中止后同样不忙，但那不叫到位。
+ *
+ *  生命周期：动作启动时清 0（见 App_Do_Run 里设 s_cur_act 处）；
+ *            正常走完 do_finish() 时置 1（委派型取 App_Prog_LastOk()）；
+ *            所有失败分支**不动它**，因此保持 0。
+ */
+static uint8_t       s_last_ok   = 0U;
+
+/** ★ **走位/归零的重跑次数**：未到位时"重新跑到目标位置"用掉了几次。
+ *  动作启动时清 0；每次重跑 +1；上限 = g_params.pos_retry_max。
+ *  次数用完仍不到位 -> 判失败（s_last_ok 保持 0 -> 回执前核实不过）。 */
+static uint8_t       s_arm_retry = 0U;
+
 /** 诊断：状态名字。 */
 static const char *do_state_name(Enum_Do_State st)
 {
@@ -672,6 +688,8 @@ uint8_t App_Do_Run(Enum_Do_Act act, uint8_t sub)
     s_en_wait   = 0U;
     s_arm_ms    = 0U;
     s_arm_done  = 0U;   /* ★ 新动作：走位还没做 */
+    s_last_ok   = 0U;   /* ★ 新动作：还没确认到位（成功才置 1） */
+    s_arm_retry = 0U;   /* ★ 新动作：重跑次数从 0 起 */
 
     {
         char xs[12], ys[12];
@@ -722,6 +740,12 @@ uint8_t App_Do_Run(Enum_Do_Act act, uint8_t sub)
 static void do_finish(void)
 {
     const Struct_Do_Act *d = &s_act_table[s_cur_act];
+
+    /* ★★ 到位确认：能走到这里说明本次动作的每一步都过了到位判据 ——
+     *   走位/归零用 App_Motor_GetPosError() 比容差（归零 DO_ZERO_TOL_RAD），
+     *   舵机步骤按每步的保持时间跑完（舵机无位置反馈，只能按时间推断）。
+     *   委派型（Run_Point）的到位与否以 app_prog 的结果为准。 */
+    s_last_ok = (s_delegated != 0U) ? App_Prog_LastOk() : 1U;
 
     if (d->Couple_After == 0U)
     {
@@ -822,10 +846,38 @@ void App_Do_TaskLoop(void)
                 s_arm_ms += DO_TICK_MS;
                 if (s_arm_ms >= DO_ARM_TIMEOUT_MS)
                 {
-                    Bsp_Serial_Printf("# !! do: '%s' 走位 %ums 未完成 -> 中止\r\n",
-                                      d->Name, (unsigned)DO_ARM_TIMEOUT_MS);
-                    App_Prog_Stop();
-                    do_idle();
+                    /* ★★ 超时还没到位 -> **重新跑到这个位置**：
+                     *    重发同一目标坐标（App_Prog_RunPath）。
+                     *    次数上限 g_params.pos_retry_max；用完才中止。 */
+                    if (s_arm_retry < g_params.pos_retry_max)
+                    {
+                        Struct_Prog_Pnt pt2;
+                        pt2.x = d->arm_x;
+                        pt2.y = d->arm_y;
+                        s_arm_retry++;
+                        Bsp_Serial_Printf("# do: '%s' 走位 %ums 未到位 -> "
+                                          "第 %u 次重跑到该点\r\n",
+                                          d->Name, (unsigned)DO_ARM_TIMEOUT_MS,
+                                          (unsigned)s_arm_retry);
+                        App_Prog_Stop();          /* 先清掉旧任务 */
+                        if (App_Prog_RunPath(&pt2, 1U) != 0U)
+                        {
+                            Bsp_Serial_Printf("# !! do: '%s' 重跑启动失败（不可达？）\r\n",
+                                              d->Name);
+                            do_idle();
+                        }
+                        else
+                        {
+                            s_arm_ms = 0U;        /* 重新计时 */
+                        }
+                    }
+                    else
+                    {
+                        Bsp_Serial_Printf("# !! do: '%s' 走位 %ums 未完成 -> 中止\r\n",
+                                          d->Name, (unsigned)DO_ARM_TIMEOUT_MS);
+                        App_Prog_Stop();
+                        do_idle();
+                    }
                 }
                 break;
             }
@@ -877,6 +929,21 @@ void App_Do_TaskLoop(void)
                 char a[16];
                 App_Console_FmtF(a, (int)sizeof(a),
                                  App_Motor_GetPosError(APP_JOINT_SHOULDER), 4U);
+
+                /* ★ 大臂没归到位 -> **从当前实际角重新往 0 跑**（重跑），
+                 *   上限 g_params.pos_retry_max；用完才判失败。 */
+                if (s_arm_retry < g_params.pos_retry_max)
+                {
+                    s_arm_retry++;
+                    s_ramp[APP_JOINT_SHOULDER] = s_joint_angle(APP_JOINT_SHOULDER);
+                    s_ramp[APP_JOINT_ELBOW]    = s_joint_angle(APP_JOINT_ELBOW);
+                    s_arm_ms = 0U;
+                    Bsp_Serial_Printf("# do: '%s' 大臂归零未到位（残差 %s rad）"
+                                      "-> 第 %u 次重跑\r\n", d->Name, a,
+                                      (unsigned)s_arm_retry);
+                    break;
+                }
+
                 Bsp_Serial_Printf("# !! do: '%s' 大臂归零 %ums 未完成"
                                   "（残差 %s rad）\r\n",
                                   d->Name, (unsigned)DO_ARM_TIMEOUT_MS, a);
@@ -913,6 +980,21 @@ void App_Do_TaskLoop(void)
                 char a[16];
                 App_Console_FmtF(a, (int)sizeof(a),
                                  App_Motor_GetPosError(APP_JOINT_ELBOW), 4U);
+
+                /* ★ 小臂没归到位 -> **从当前实际角重新往 0 跑**（重跑），
+                 *   上限 g_params.pos_retry_max；用完才判失败。 */
+                if (s_arm_retry < g_params.pos_retry_max)
+                {
+                    s_arm_retry++;
+                    s_ramp[APP_JOINT_SHOULDER] = s_joint_angle(APP_JOINT_SHOULDER);
+                    s_ramp[APP_JOINT_ELBOW]    = s_joint_angle(APP_JOINT_ELBOW);
+                    s_arm_ms = 0U;
+                    Bsp_Serial_Printf("# do: '%s' 小臂归零未到位（残差 %s rad）"
+                                      "-> 第 %u 次重跑\r\n", d->Name, a,
+                                      (unsigned)s_arm_retry);
+                    break;
+                }
+
                 Bsp_Serial_Printf("# !! do: '%s' 小臂归零 %ums 未完成"
                                   "（残差 %s rad）\r\n",
                                   d->Name, (unsigned)DO_ARM_TIMEOUT_MS, a);
@@ -1006,6 +1088,19 @@ uint8_t App_Do_WaitBusy(void)
         return 0U;
     }
     return (s_act_table[s_cur_act].Wait_Done != 0U) ? 1U : 0U;
+}
+
+/* ==================================================================
+ * 对外：本次动作是否**确认到位完成**
+ * ------------------------------------------------------------------
+ * @return 1 = 到位完成；0 = 未完成 / 走位超时 / 归零超时 / 被抢占 / 被取消
+ *
+ * ★ 协议层用它决定"回 OK 还是回 ERR_EXEC"：
+ *   未到位就不许发 OK（OK 的语义已从"已受理"改成"已到位"）。
+ * ================================================================== */
+uint8_t App_Do_LastOk(void)
+{
+    return s_last_ok;
 }
 
 void App_Do_Abort(void)

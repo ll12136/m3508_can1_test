@@ -120,4 +120,7 @@ App_Params_t g_params =
                                                   * 当前仍由编译期宏控制，待后续改造为运行时 */
     .jog_default_ms = 5000U,                     /* ← app_motor.c:35（APP_JOG_DEFAULT_MS）
                                                   * 当前仍由编译期宏控制，待后续改造为运行时 */
+    .pos_retry_max = 3U,                         /* ★ 未到位时"重新跑到目标位置"的次数上限
+                                                  * （走位/归零用 App_Motor_IsPosArrived() 判到位；
+                                                  *  0 = 不重试。当前由 app_prog/app_do 直接读）*/
 };

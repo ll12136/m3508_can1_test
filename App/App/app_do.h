@@ -270,6 +270,18 @@ void App_Do_TaskLoop(void);
 uint8_t App_Do_Busy(void);
 
 /**
+ * @brief **到位结果**：1 = 本次动作已确认到位完成。
+ *
+ * 0 = 未完成 / 走位超时 / 归零超时 / 被抢占 / 被取消。
+ *
+ * ★ 协议层（app_comm）在**发完成回执（DONE）之前**用它再核实一次到位：
+ *   未到位 / 超时 -> 只回 `ERR_EXEC`，**不发 DONE**。
+ *   （`OK` 仍是"已受理"，在受理时就回，语义不变。）
+ *   委派型动作（Run_Point）的结果取自 `App_Prog_LastOk()`。
+ */
+uint8_t App_Do_LastOk(void);
+
+/**
  * @brief 流程闸门：1 = 当前动作**标了 Wait_Done 且还没跑完** —— 调用方应暂缓下一步。
  *
  * 没动作 / 没标 Wait_Done / 已跑完 -> 0。

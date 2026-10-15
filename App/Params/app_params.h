@@ -83,6 +83,13 @@ typedef struct {
     uint8_t motor_enable_on_boot;   /* 上电是否自动使能电机（调试建议 0）*/
     uint8_t console_log_on;         /* 控制台上电是否开日志 */
     uint8_t report_enable;          /* 周期上报开关 */
+
+    /* ---- 到位重试（★ 未到位时"**重新跑到目标位置**"的次数上限）----
+     * 走位/归零结束后若 App_Motor_IsPosArrived() 仍为 0（编码器角 ≠ 目标角），
+     * 执行器会**重新下发该段目标**再跑一遍；次数用完才算失败
+     * （失败 -> 回执前核实不过 -> 只回 ERR_EXEC）。
+     * 0 = 不重试（一次不到位就直接判失败）。 */
+    uint8_t pos_retry_max;
     uint16_t report_period_ms;      /* 现有 APP_REPORT_PERIOD_MS */
     uint16_t comm_tick_ms, comm_interbyte_timeout_ms, comm_dup_window_ms;
     uint16_t do_tick_ms, do_en_settle_ms, do_arm_timeout_ms;
