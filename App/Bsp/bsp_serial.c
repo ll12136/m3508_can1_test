@@ -146,14 +146,14 @@ static int port_rx_pop(Struct_SerialPort *p, uint8_t *out)
     return 1;
 }
 
-static void port_write(Struct_SerialPort *p, const uint8_t *buf, uint16_t len)
+static HAL_StatusTypeDef port_write(Struct_SerialPort *p, const uint8_t *buf, uint16_t len)
 {
     if ((p == NULL) || (buf == NULL) || (len == 0U))
     {
-        return;
+        return HAL_ERROR;
     }
-    (void)HAL_UART_Transmit(p->huart, (uint8_t *)buf, len,
-                            BSP_SERIAL_TX_TIMEOUT_MS);
+    return HAL_UART_Transmit(p->huart, (uint8_t *)buf, len,
+                             BSP_SERIAL_TX_TIMEOUT_MS);
 }
 
 /**
@@ -299,6 +299,18 @@ int Bsp_Serial6_RxPop(uint8_t *out)
 void Bsp_Serial6_Write(const uint8_t *buf, uint16_t len)
 {
     port_write(&s_port6, buf, len);
+}
+
+uint8_t Bsp_Serial6_WriteChecked(const uint8_t *buf, uint16_t len)
+{
+    /* ★ 诊断用（2026-10-16）：把 HAL 的返回值暴露出来。
+     *   原来的 Bsp_Serial6_Write() 直接丢弃返回值 —— 发送失败是**无声的**，
+     *   现场只看到"串口6没输出"，却分不清是
+     *     ① 固件根本没发成功（HAL_BUSY / HAL_TIMEOUT / HAL_ERROR）
+     *   还是
+     *     ② 发成功了、但线路/对端/接错口的问题。
+     *   返回 1 = HAL_OK（字节已推进移位寄存器），0 = 非 OK。 */
+    return (port_write(&s_port6, buf, len) == HAL_OK) ? 1U : 0U;
 }
 
 uint32_t Bsp_Serial6_RxTotal(void)

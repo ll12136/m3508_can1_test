@@ -103,6 +103,10 @@ int Bsp_Serial6_RxPop(uint8_t *out);
 /** 往 USART6 发一段原始数据（阻塞发送）。 */
 void Bsp_Serial6_Write(const uint8_t *buf, uint16_t len);
 
+/** 同上，但**返回 HAL 结果**：1 = HAL_OK，0 = busy/timeout/error。
+ *  诊断"串口6 没输出"时用它，可区分"固件没发出去"与"线路/对端问题"。 */
+uint8_t Bsp_Serial6_WriteChecked(const uint8_t *buf, uint16_t len);
+
 /** 累计收到的字节数。 */
 uint32_t Bsp_Serial6_RxTotal(void);
 

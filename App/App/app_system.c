@@ -94,8 +94,17 @@ static void boot_selftest_uart12136(void)
     Bsp_Serial_WriteString("\r\n[boot] uart selftest, token follows: ");
     Bsp_Serial_Write(s_token, (uint16_t)sizeof(s_token));
 
-    /* USART6：只发这 5 个字节，不给香橙派链路上掺文本 */
-    Bsp_Serial6_Write(s_token, (uint16_t)sizeof(s_token));
+    /* USART6：只发这 5 个字节，不给香橙派链路上掺文本。
+     * ★ 用**带返回值**的版本，把结果打到 USART1（不污染 USART6）——
+     *   这样"串口6 没输出"能立刻分清是"固件没发成功"还是"线路/对端问题"。 */
+    if (Bsp_Serial6_WriteChecked(s_token, (uint16_t)sizeof(s_token)) == 0U)
+    {
+        Bsp_Serial_WriteString("[boot] !! USART6 selftest TX: HAL NOT OK (busy/timeout/error)\r\n");
+    }
+    else
+    {
+        Bsp_Serial_WriteString("[boot] USART6 selftest TX: HAL ok (5 bytes shifted out)\r\n");
+    }
 }
 
 void App_System_Init(void)
