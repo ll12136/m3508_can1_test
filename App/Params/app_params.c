@@ -158,6 +158,7 @@ App_Params_t g_params_all[2] =
     /* ---- 7. 视觉跟随（慢速球够用；抖就调小 Vmax）---- */
     .track_vmax_mm_s = 60.0f,                    /* ★ 跟随限速 mm/s */
     .track_stale_ms  = 200U,                     /* ★ 200ms 没有新目标 ⇒ 停住 */
+    .track_end_dir_rad = (-1.5707963f),          /* ★ 跟随期间末端指向：-90° = 垂直向下（俯视抓球）*/
     },
     /* [1] 蓝区：开机由 App_Params_InitZones() 复制 [0] 再叠加覆盖
      *     （不在这里写初值，避免两份表不同步） */

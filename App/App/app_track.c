@@ -33,6 +33,9 @@ static uint32_t s_ms_y   = 0U;
 static uint8_t  s_pend_x = 0U;
 static uint8_t  s_pend_y = 0U;
 
+/* ★ 进入跟随时把原来的"末端指向"存下来，退出时还原 */
+static float    s_end_dir_saved = 0.0f;
+
 #define TRACK_TICK_DT_S   0.001f     /* 1kHz */
 #define TRACK_DEADBAND_MM 1.0f       /* 误差小于这个就不再动，避免抖 */
 #define TRACK_R_MIN_MM    80.0f      /* 可达环带内边界（保护，避免贴近基座） */
@@ -136,6 +139,14 @@ uint8_t App_Track_Start(void)
     s_tgt_y = s_cmd_y;
 
     App_Kin_Stop();                      /* 停掉序列走位插补，避免两套一起写设定点 */
+
+    /* ★ 末端指向：抓球要"垂直向下"（-90°）。
+     *   只在本模式内置入，退出时还原 —— 否则会改到其它已调好点位所依赖的默认值。
+     *   IK 的几何是：末端 = 腕心 + L3·(cosθ, sinθ)，θ 取错会让末端位置整体偏
+     *   2·L3·sin(θ/2)（θ=90° 时约 92mm ⇒ 抓不住球）。 */
+    s_end_dir_saved = Kin_GetEndDir();
+    Kin_SetEndDir(g_params.track_end_dir_rad);
+
     s_active   = 1U;
     s_have_tgt = 0U;
     s_elbow    = -1;
@@ -145,6 +156,10 @@ uint8_t App_Track_Start(void)
 
 void App_Track_Stop(void)
 {
+    if (s_active != 0U)
+    {
+        Kin_SetEndDir(s_end_dir_saved);   /* ★ 还原末端指向（默认 0 = +x 水平） */
+    }
     s_active   = 0U;
     s_have_tgt = 0U;
 }
@@ -331,10 +346,12 @@ void App_Track_Tick(void)
 
 void App_Track_Status(void)
 {
-    Bsp_Serial_Printf("track: %s  目标=(%.0f, %.0f)mm  当前指令点=(%.0f, %.0f)mm  Vmax=%.0fmm/s 超时=%ums\r\n",
+    Bsp_Serial_Printf("track: %s  目标=(%.0f, %.0f)mm  当前指令点=(%.0f, %.0f)mm\r\n"
+                      "       Vmax=%.0fmm/s  超时=%ums  跟随期末端指向=%.1f°\r\n",
                       (s_active != 0U) ? "ON" : "off",
                       (double)s_tgt_x, (double)s_tgt_y,
                       (double)s_cmd_x, (double)s_cmd_y,
                       (double)g_params.track_vmax_mm_s,
-                      (unsigned)g_params.track_stale_ms);
+                      (unsigned)g_params.track_stale_ms,
+                      (double)(g_params.track_end_dir_rad * 57.29578f));
 }
