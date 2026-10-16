@@ -244,7 +244,7 @@ static const Struct_Do_Act s_act_table_all[2][DO_ACT_COUNT] = {
      *   Arm_First=1。机械臂先到位，夹爪再动作，避免半路碰到东西。 */
     [DO_ACT_CMD_02]    = { "cmd02",  270.0f,    400.0f,    s_step_stand,     DO_STEPS(s_step_stand),  1U, 0U, 1U, 1U },  /* vmove */
     /* 0x03 00 到位任务：先走位，到位后再动舵机 */
-    [DO_ACT_CMD_03_00] = { "cmd0300",220.0f,    300.0f,    s_step_t3_arm,    DO_STEPS(s_step_t3_arm), 1U, 0U, 1U, 2U },  /* vmove */
+    [DO_ACT_CMD_03_00] = { "cmd0300",240.0f,    330.0f,    s_step_t3_arm,    DO_STEPS(s_step_t3_arm), 1U, 0U, 1U, 2U },  /* vmove */
     /* 0x03 01 舵机任务：不走位，Arm_First 无所谓 */
     [DO_ACT_CMD_03_01] = { "cmd0301",DO_NO_ARM, DO_NO_ARM, s_step_t3_servo,  DO_STEPS(s_step_t3_servo), 1U, 0U, 1U, 2U },
     /* 0x04 点位任务：先走位，到位后再动舵机
