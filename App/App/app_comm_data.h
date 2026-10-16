@@ -23,8 +23,10 @@ typedef enum
     COMM_ACT_NONE = 0,      /* 占位：只回 OK，不做任何事 */
     COMM_ACT_ACTION,        /* 跑一条编排动作（app_do 的槽位）*/
     COMM_ACT_RUN_POINT,     /* 跑一个抓取点位（调 App_Prog_Run）*/
-    COMM_ACT_GRIP,          /* 夹爪夹取 */
-    COMM_ACT_OPEN,          /* 夹爪松手 */
+    COMM_ACT_GRIP,          /* 夹爪夹取（闭合，就地动作、不移动机械臂） */
+    COMM_ACT_OPEN,          /* 夹爪松手（张开） */
+    COMM_ACT_OPEN_LOOSE,    /* 夹爪松开位（比松手更开：放球/松脱） */
+    COMM_ACT_MOTOR_EN,      /* ★ 电机使能：SUB = 1 开 / 0 关（视觉流程由上位机控制） */
     COMM_ACT_TRACK,         /* ★ 视觉跟随：SUB/A3 两字节 = dx/dy 增量（int8，mm）*/
     COMM_ACT_TRACK_EN,      /* ★ 视觉跟随开关：SUB = 0 关 / 1 开（1 失败回 ERR_EXEC）*/
     COMM_ACT_TRACK_X,       /* ★ 方案 A：绝对 X（SUB+A3 = 小端 int16，mm），成对生效 */

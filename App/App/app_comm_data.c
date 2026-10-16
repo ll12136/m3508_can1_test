@@ -91,6 +91,15 @@ static const Struct_Comm_Cmd s_cmds[] = {
      *   0x09 01 -> cmd0901（抓取 = prog run 5　立柱环绕点）*/
     {0x09U, COMM_ACT_ACTION, 0x00U, 1U}, /* ★ 已接 app_do 的 cmd09（走位 + 舵机）*/
 
+    /* ★★ 0x0A / 0x0B / 0x0C 夹爪就地动作（**不移动机械臂**）——
+     *   视觉跟到位后由上位机发 0x0A 抓球；松手/放球发 0x0B/0x0C */
+    {0x0AU, COMM_ACT_GRIP,       0U, 1U},   /* 夹取（闭合） */
+    {0x0BU, COMM_ACT_OPEN,       0U, 1U},   /* 松手（张开） */
+    {0x0CU, COMM_ACT_OPEN_LOOSE, 0U, 1U},   /* 松开位（更开） */
+    /* ★ 0x0D 电机使能：A1 = 1 开 / 0 关。视觉流程可由上位机自行控制起停
+     *   （开 = 电机上电保持；关 = 失能，小臂会因重力下沉 ⇒ 只在确实要停时发 0）*/
+    {0x0DU, COMM_ACT_MOTOR_EN,   0U, 1U},
+
     /* ★ 0x20 视觉跟随目标（每帧给增量，高频流）：
      *   帧 = AA 20 ZONE dx dy 55，dx/dy 是 **int8 增量（mm，±127）**
      *   need_resp = 0：不回帧，省带宽（香橙派按 30~50Hz 发）*/

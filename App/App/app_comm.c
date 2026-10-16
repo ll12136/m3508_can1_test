@@ -350,6 +350,16 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub, uint8_t a3)
             s_exec_cnt++;
             break;
 
+        case COMM_ACT_OPEN_LOOSE:
+            App_Grip_Do(APP_GRIP_OPEN_LOOSE);
+            s_exec_cnt++;
+            break;
+
+        case COMM_ACT_MOTOR_EN:
+            App_Motor_Enable((sub != 0U) ? 1U : 0U);
+            s_exec_cnt++;
+            break;
+
         case COMM_ACT_STOP:
             App_Do_Abort();
             App_Prog_Stop();
