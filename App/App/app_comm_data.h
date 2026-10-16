@@ -31,6 +31,7 @@ typedef enum
     COMM_ACT_TRACK_EN,      /* ★ 视觉跟随开关：SUB = 0 关 / 1 开（1 失败回 ERR_EXEC）*/
     COMM_ACT_TRACK_X,       /* ★ 方案 A：绝对 X（SUB+A3 = 小端 int16，mm），成对生效 */
     COMM_ACT_TRACK_Y,       /* ★ 方案 A：绝对 Y（同上） */
+    COMM_ACT_TRACK_DESCEND, /* ★★ 新方案：**垂直下落抓取**（在当前位置只往下走，到位后夹取）*/
     COMM_ACT_STOP           /* 中止当前任务 */
 } Enum_Comm_Action;
 

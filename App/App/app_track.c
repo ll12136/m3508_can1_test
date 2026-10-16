@@ -9,6 +9,7 @@
 #include "alg_kinematics.h"
 #include "bsp_serial.h"
 #include "app_console.h"   /* App_Console_FmtF（%.f 被 nano.specs 砍掉，必须走它） */
+#include "app_grip.h"      /* App_Grip_Do：下落到位后闭合夹爪（0x0E 用）*/
 #include "dvc_m3508.h"
 
 #include <math.h>
@@ -61,6 +62,34 @@ static uint32_t s_c_tx       = 0U;    /* Tick: 真正下发关节设定点 */
 static uint32_t s_c_start_ok = 0U;    /* Start 成功 */
 static uint32_t s_c_start_fail=0U;    /* Start 失败（电机未使能）*/
 static uint32_t s_c_tick      = 0U;   /* Tick 被调用次数（用于确认 1kHz 任务在跑）*/
+static uint32_t s_c_desc_ok   = 0U;   /* 0x0E 下落抓取成功次数 */
+static uint32_t s_c_desc_fail = 0U;   /* 0x0E 下落抓取失败/超时次数 */
+
+/* ==================================================================
+ * ★★ 新方案（2026-10-16）：**垂直下落抓取**（协议指令 0x0E）
+ * ------------------------------------------------------------------
+ * 与"跟随"完全独立的一套状态：跟随是**高频流**（200ms 无新帧就停），
+ * 下落是**一次要跑完的动作**（不受 200ms 过期约束，只受停稳超时保护）。
+ * 所以这里不借用 `s_active` / `s_have_tgt`，而是自己一套，互不干扰。
+ * ================================================================== */
+typedef enum
+{
+    TRK_DESC_IDLE = 0,   /* 没在下落 */
+    TRK_DESC_MOVE,       /* 限速沿 -y 逼近 (x0, y0-depth) */
+    TRK_DESC_SETTLE,     /* 命令点到位 -> 等编码器核实到位 */
+    TRK_DESC_DONE        /* 已下发夹取（结果放在 s_desc_ok，等调用方取走）*/
+} Enum_Track_Desc;
+
+static Enum_Track_Desc s_desc         = TRK_DESC_IDLE;
+static float    s_desc_x        = 0.0f;  /* ★ 下落期间锁定的 x（**全程不许变**）*/
+static float    s_desc_y_cur    = 0.0f;  /* 当前下发用的 y（限速步进用）*/
+static float    s_desc_y_tgt    = 0.0f;  /* 目标 y = 起始 y − depth */
+static uint8_t  s_desc_ok       = 0U;    /* 结果：1 成功 */
+static uint32_t s_desc_t0_ms    = 0U;    /* SETTLE 阶段起始时刻（HAL_GetTick）*/
+static float    s_desc_dir_saved = 0.0f; /* 下落前的末端指向，结束还原 */
+static const char *s_desc_reason = "空闲"; /* 结果原因（1kHz 里只赋值指针，不打印）*/
+
+static void track_descend_tick(void);
 
 #define TRACK_TICK_DT_S   0.001f     /* 1kHz */
 #define TRACK_DEADBAND_MM 1.0f       /* 误差小于这个就不再动，避免抖 */
@@ -197,6 +226,19 @@ uint8_t App_Track_Start(void)
 
 void App_Track_Stop(void)
 {
+    /* ★★ 新方案：收到"停止"时，若正在下落地**一并中止** ——
+     *   "立即停"必须是真的立即停，不能出现"已停了但还在往下走"。
+     *   （正常流程是香橙派先发 0x21 A1=0 再发 0x0E，所以这条只在
+     *     异常顺序 / 急停时才会走到；中止后**不抓**，如实回 ERR_EXEC。）*/
+    if ((s_desc == TRK_DESC_MOVE) || (s_desc == TRK_DESC_SETTLE))
+    {
+        s_desc    = TRK_DESC_DONE;
+        s_desc_ok = 0U;
+        s_c_desc_fail++;
+        Kin_SetEndDir(s_desc_dir_saved);
+        Bsp_Serial_Printf(">> [下落] 被\"停止\"中止 -> ERR_EXEC（不抓）\r\n");
+    }
+
     if (s_active != 0U)
     {
         Kin_SetEndDir(s_end_dir_saved);   /* ★ 还原末端指向（默认 0 = +x 水平） */
@@ -309,6 +351,14 @@ void App_Track_Tick(void)
     float vmax;
 
     s_c_tick++;                     /* ★ 只要在涨就说明 1kHz 任务活着（本函数禁打印）*/
+
+    /* ★★ 新方案：下落抓取**自己一套状态**，先于跟随判断 ——
+     *   它是"一次要跑完的动作"，不受 `track_stale_ms`(200ms) 过期约束。 */
+    if (s_desc != TRK_DESC_IDLE)
+    {
+        track_descend_tick();
+        return;
+    }
 
     if (s_active == 0U)
     {
@@ -483,11 +533,248 @@ void App_Track_DumpStats(void)
 
         default:
             /* 断点③/④判据：tx 不涨 ⇒ 卡在过期/死区/不可达；tk 不涨 ⇒ 1kHz 任务死了 */
-            Bsp_Serial_Printf("[TRK] st=%lu dd=%lu ik=%lu tx=%lu tk=%lu\r\n",
+            Bsp_Serial_Printf("[TRK] st=%lu dd=%lu ik=%lu tx=%lu tk=%lu ds=%lu/%lu\r\n",
                               (unsigned long)s_c_stale, (unsigned long)s_c_dead,
                               (unsigned long)s_c_ikfail, (unsigned long)s_c_tx,
-                              (unsigned long)s_c_tick);
+                              (unsigned long)s_c_tick,
+                              (unsigned long)s_c_desc_ok, (unsigned long)s_c_desc_fail);
             break;
     }
     rot = (uint8_t)((rot + 1U) % 3U);
+}
+
+/* ==================================================================
+ * ★★ 新方案（2026-10-16）：垂直下落抓取 —— 实现
+ * ------------------------------------------------------------------
+ * ⚠️⚠️ 本段除 `App_Track_StartDescend()` / `App_Track_DescendClear()` 外，
+ *    都跑在 **1kHz 任务**里（`track_descend_tick()` 由 `App_Track_Tick()` 调用）
+ *    ⇒ **一律不打印**，只置状态 + 记原因；文字由 5ms 的回报路径输出。
+ * ================================================================== */
+uint8_t App_Track_DescendBusy(void)
+{
+    return ((s_desc == TRK_DESC_MOVE) || (s_desc == TRK_DESC_SETTLE)) ? 1U : 0U;
+}
+
+uint8_t App_Track_DescendLastOk(void)
+{
+    return s_desc_ok;
+}
+
+void App_Track_DescendClear(void)
+{
+    if (s_desc == TRK_DESC_DONE)
+    {
+        s_desc    = TRK_DESC_IDLE;
+        s_desc_ok = 0U;
+    }
+}
+
+/** 打印下落抓取的一次性结果（**5ms 回报路径调用**，不在 1kHz 里）。 */
+void App_Track_DescendReport(void)
+{
+    if (s_desc_ok != 0U)
+    {
+        Bsp_Serial_Printf(">> [下落] OK：%s\r\n", s_desc_reason);
+    }
+    else
+    {
+        Bsp_Serial_Printf(">> [下落] 失败：%s -> ERR_EXEC（不抓）\r\n", s_desc_reason);
+    }
+}
+
+/** 下落失败收尾（**1kHz 上下文，禁止打印**）：还原末端指向、记状态与原因。 */
+static void desc_fail_silent(const char *why)
+{
+    Kin_SetEndDir(s_desc_dir_saved);
+    s_desc_ok     = 0U;
+    s_desc        = TRK_DESC_DONE;
+    s_desc_reason = why;
+    s_c_desc_fail++;
+}
+
+uint8_t App_Track_StartDescend(int16_t depth_mm)
+{
+    float depth = (float)depth_mm;
+    float t1 = 0.0f;
+    float t2 = 0.0f;
+    float x  = 0.0f;
+    float y  = 0.0f;
+    uint8_t ok = 0U;
+
+    /* 帧内没给深度 -> 用 g_params 兜底；两者都没给就**拒绝**（不猜） */
+    if (depth == 0.0f)
+    {
+        depth = g_params.track_descend_mm;
+    }
+    if (depth <= 0.0f)
+    {
+        Bsp_Serial_Printf(">> [下落] 拒绝：未指定下落深度"
+                          "（帧 A1/A2 给 mm，或设 g_params.track_descend_mm）\r\n");
+        return 0U;
+    }
+    if (App_Track_DescendBusy() != 0U)
+    {
+        Bsp_Serial_Printf(">> [下落] 拒绝：上一次下落还在进行\r\n");
+        return 0U;
+    }
+    if (s_desc == TRK_DESC_DONE)
+    {
+        Bsp_Serial_Printf(">> [下落] 拒绝：上次结果未取走（App_Track_DescendClear）\r\n");
+        return 0U;
+    }
+
+    /* ★ 兜底：若我方还在跟随，先干净地退出（正常流程香橙派已先发 0x21 A1=0），
+     *   避免"跟随 + 下落"两套一起写关节设定点。 */
+    if (s_active != 0U)
+    {
+        App_Track_Stop();
+        Bsp_Serial_Printf(">> [下落] 检测到仍在跟随 -> 先退出跟随\r\n");
+    }
+
+    /* ★ 基准点 = **当前实际末端位置**（正解取），不是跟随的指令点 ——
+     *   "从当前位置垂直下落"必须以下落这一刻的真实位置为准，
+     *   否则刚跟随过/刚被动作命令挪过时会从旧点往下扎。 */
+    track_now_angles(&t1, &t2, &ok);
+    if (ok == 0U)
+    {
+        Bsp_Serial_Printf(">> [下落] 拒绝：取不到关节角（电机反馈异常）\r\n");
+        return 0U;
+    }
+    Kin_Forward(t1, t2, &x, &y, NULL, NULL);
+
+    App_Kin_Stop();                 /* 停掉序列插补，避免两套一起写设定点 */
+
+    /* ★★ 只改 y：x 全程锁定 ⇒ **纯垂直下落、不做任何横移** */
+    s_desc_x     = x;
+    s_desc_y_cur = y;
+    s_desc_y_tgt = y - depth;
+
+    /* ★ 末端指向必须与跟随期同一个值：退出跟随时已把指向还原成默认值，
+     *   不重设的话下降途中末端姿态会变，看起来就是"斜着往下走"。 */
+    s_desc_dir_saved = Kin_GetEndDir();
+    Kin_SetEndDir(g_params.track_end_dir_rad);
+
+    s_desc_ok      = 0U;
+    s_desc_t0_ms   = 0U;
+    s_desc_reason  = "进行中";
+    s_desc         = TRK_DESC_MOVE;
+
+    if (s_dbg != 0U)
+    {
+        char a[12];
+        char b[12];
+        char c[12];
+        App_Console_FmtF(a, (int)sizeof(a), s_desc_x, 0U);
+        App_Console_FmtF(b, (int)sizeof(b), s_desc_y_cur, 0U);
+        App_Console_FmtF(c, (int)sizeof(c), depth, 0U);
+        Bsp_Serial_Printf("[TRK] descend x=%s y=%s depth=%s\r\n", a, b, c);
+    }
+    return 1U;
+}
+
+/** 下落一步（**1kHz 调用，禁止打印**）。 */
+static void track_descend_tick(void)
+{
+    float ey;
+    float step;
+    float vmax;
+    float t1 = 0.0f;
+    float t2 = 0.0f;
+    uint8_t ok = 0U;
+    Struct_Kin_Solution s_up, s_dn;
+    const Struct_Kin_Solution *pick = NULL;
+
+    if (s_desc == TRK_DESC_DONE)
+    {
+        return;
+    }
+
+    /* ---------------- 阶段 1：命令点沿 -y 限速逼近 ---------------- */
+    if (s_desc == TRK_DESC_MOVE)
+    {
+        ey = s_desc_y_tgt - s_desc_y_cur;   /* 只有 y 在变；x 恒等于 s_desc_x */
+
+        if (fabsf(ey) <= TRACK_DEADBAND_MM)
+        {
+            s_desc_t0_ms = HAL_GetTick();       /* 命令点到位 -> 开始计时核实编码器 */
+            s_desc       = TRK_DESC_SETTLE;
+            return;
+        }
+
+        vmax = g_params.track_vmax_mm_s;
+        if (vmax <= 0.0f)
+        {
+            vmax = 60.0f;
+        }
+        step = vmax * TRACK_TICK_DT_S;
+        if (step > fabsf(ey))
+        {
+            step = fabsf(ey);
+        }
+        s_desc_y_cur += (ey > 0.0f) ? step : -step;
+
+        track_now_angles(&t1, &t2, &ok);
+        if (ok == 0U)
+        {
+            desc_fail_silent("取不到关节角");
+            return;
+        }
+
+        /* 逆解两支，选离当前关节角最近的（与跟随同策略；
+         * 单向短程不需要"支解保持"那套防甩逻辑） */
+        if (Kin_Inverse(s_desc_x, s_desc_y_cur, 1U, &s_up) == 0U)
+        {
+            pick = &s_up;
+        }
+        if (Kin_Inverse(s_desc_x, s_desc_y_cur, 0U, &s_dn) == 0U)
+        {
+            if (pick == NULL)
+            {
+                pick = &s_dn;
+            }
+            else
+            {
+                float d_up = fabsf(s_up.T1 - t1) + fabsf(s_up.T2 - t2);
+                float d_dn = fabsf(s_dn.T1 - t1) + fabsf(s_dn.T2 - t2);
+                pick = (d_dn < d_up) ? &s_dn : &s_up;
+            }
+        }
+        if (pick == NULL)
+        {
+            desc_fail_silent("逆解不可达（深度过大/越界）");
+            return;
+        }
+
+        App_Motor_PosStart(APP_JOINT_SHOULDER, pick->T1);
+        App_Motor_PosStart(APP_JOINT_ELBOW,    pick->T2);
+        return;
+    }
+
+    /* ---------------- 阶段 2：等编码器核实到位 ----------------
+     * ★ 判据 = `App_Motor_IsPosArrived()`（编码器角进容差），
+     *   超时上限复用 `g_params.prog_settle_timeout_ms`（不另造新参数）。*/
+    if (s_desc == TRK_DESC_SETTLE)
+    {
+        if (App_Motor_IsPosArrived() != 0U)
+        {
+            /* ★ 核实通过 -> 闭合夹爪（与 0x0A 同口径：舵机开环，不额外等时间）*/
+            App_Grip_Do(APP_GRIP_CLOSE);
+            Kin_SetEndDir(s_desc_dir_saved);     /* 还原末端指向 */
+            s_desc_ok     = 1U;
+            s_desc        = TRK_DESC_DONE;
+            s_desc_reason = "已到位并已下发夹取";
+            s_c_desc_ok++;
+            return;
+        }
+
+        if (s_desc_t0_ms == 0U)
+        {
+            s_desc_t0_ms = HAL_GetTick();        /* 兜底：正常不会走到 */
+        }
+        if ((uint32_t)(HAL_GetTick() - s_desc_t0_ms) >= g_params.prog_settle_timeout_ms)
+        {
+            desc_fail_silent("停稳超时（未到位）");
+        }
+        return;
+    }
 }

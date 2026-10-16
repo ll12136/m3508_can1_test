@@ -76,6 +76,13 @@ static uint8_t  s_grab_pending     = 0U;   /* 1 = 等抓取跑完 */
 static uint8_t  s_grab_pending_cmd = 0U;   /* 要回报的命令 ID */
 static uint8_t  s_grab_was_running = 0U;   /* 是否见过它真正跑起来 */
 
+/* ★★ 新方案（2026-10-16）：垂直下落抓取（0x0E）的完成回报。
+ * 与"抓取点位"同一套模式（先见过它跑起来、再等它停下、停下后核实结果），
+ * 但**单独一套变量** —— 不复用 s_grab_*，免得两条链互相踩状态。 */
+static uint8_t  s_desc_pending     = 0U;
+static uint8_t  s_desc_pending_cmd = 0U;
+static uint8_t  s_desc_was_running = 0U;
+
 /* 统计 */
 static uint32_t s_rx_frames = 0U;   /* 处理的合法帧 */
 static uint32_t s_dup_drop  = 0U;   /* 判定为重传而丢弃 */
@@ -101,6 +108,10 @@ void App_Comm_Init(void)
     s_grab_pending     = 0U;
     s_grab_pending_cmd = 0U;
     s_grab_was_running = 0U;
+
+    s_desc_pending     = 0U;
+    s_desc_pending_cmd = 0U;
+    s_desc_was_running = 0U;
 
     s_rx_frames = 0U;
     s_dup_drop  = 0U;
@@ -409,6 +420,27 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub, uint8_t a3)
             s_exec_cnt++;
             break;
 
+        /* ---- ★★ 新方案：垂直下落抓取（0x0E）----
+         * 深度 = SUB/A3 组成的小端 int16（mm，**正数 = 向下**）；
+         * 传 0 则由 app_track 用 `g_params.track_descend_mm` 兜底，
+         * 两者都没有 -> `App_Track_StartDescend()` 返回 0 -> 这里回 ERR_EXEC。 */
+        case COMM_ACT_TRACK_DESCEND:
+        {
+            int16_t depth = (int16_t)((uint16_t)sub | ((uint16_t)a3 << 8));
+
+            if (App_Track_StartDescend(depth) == 0U)
+            {
+                respond(COMM_ST_ERR_EXEC, c->cmd_id);   /* 原因已由 app_track 打印 */
+                return 1U;
+            }
+
+            s_desc_pending_cmd = c->cmd_id;
+            s_desc_pending     = (c->need_resp != 0U) ? 1U : 0U;
+            s_desc_was_running = 1U;   /* 已启动 -> 直接置位（同委派型动作的理由） */
+            s_exec_cnt++;
+            break;                     /* 交由 handle_frame 回 OK，跑完走 TaskLoop */
+        }
+
         case COMM_ACT_NONE:
         default:
             /* 占位：不做事，但仍然接受（回 OK）*/
@@ -567,6 +599,33 @@ void App_Comm_TaskLoop(void)
             }
             s_grab_pending     = 0U;
             s_grab_was_running = 0U;
+        }
+    }
+
+    /* ---- ★★ 下落抓取（0x0E）完成回报 ----
+     * 下落由 app_track 自己的状态机推进（不在 app_do / app_prog 里），
+     * 所以这里直接问 `App_Track_DescendBusy()`：
+     *   还在跑 -> 见过忙；停了 -> 用 `App_Track_DescendLastOk()` 定 DONE / ERR_EXEC。 */
+    if (s_desc_pending != 0U)
+    {
+        if (App_Track_DescendBusy() != 0U)
+        {
+            s_desc_was_running = 1U;
+        }
+        else if (s_desc_was_running != 0U)
+        {
+            App_Track_DescendReport();          /* ★ 低频上下文，允许打印 */
+            if (App_Track_DescendLastOk() == 0U)
+            {
+                respond(COMM_ST_ERR_EXEC, s_desc_pending_cmd);   /* 未到位 -> 不发 DONE */
+            }
+            else
+            {
+                respond(COMM_ST_DONE, s_desc_pending_cmd);
+            }
+            App_Track_DescendClear();           /* 取走结果，允许下一次 0x0E */
+            s_desc_pending     = 0U;
+            s_desc_was_running = 0U;
         }
     }
 }

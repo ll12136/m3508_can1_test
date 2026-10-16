@@ -84,4 +84,47 @@ uint8_t App_Track_GetDebug(void);
 void App_Track_DumpStats(void);           /* 必须在低频任务里节流调用 */
 void App_Track_ResetStats(void);
 
+/* ==================================================================
+ * ★★ 新方案（2026-10-16）：**垂直下落抓取**（协议指令 `0x0E`）
+ * ------------------------------------------------------------------
+ * 香橙派侧流程：
+ *   `0x0D A1=1`(或 0x02) 使能  →  `0x21 A1=1` 进入跟随
+ *   →  反复发 `0x20`（小步平移，int8 mm/轴）直到"差不多"
+ *   →  `0x21 A1=0` **停**  →  发 `0x0E`（本模块：垂直下落 + 抓）
+ *
+ * 本模块只做**"垂直"和"抓"**两件事：
+ *   1) 以**当前指令点** (x, y) 为基准，**只改 y**：目标 = (x, y − depth)
+ *      ⇒ `x` 全程严格不变，**纯垂直下落、不做任何横移**；
+ *   2) 期间把 IK"末端指向"设成与跟随期同一个值（`g_params.track_end_dir_rad`）——
+ *      否则退出跟随时还回去的默认指向会让末端姿态在下降途中变化，
+ *      看着就是"斜着往下走"；结束后还原；
+ *   3) 到达并**核实到位**（`App_Motor_IsPosArrived()`）后闭合夹爪
+ *      （`App_Grip_Do(APP_GRIP_CLOSE)`，与 `0x0A` 同口径：舵机开环，不额外等）。
+ *
+ * ⚠️ 下落**不受 `track_stale_ms`(200ms) 约束** —— 它是一次要跑完的动作，
+ *    不是高频流；只受 `g_params.prog_settle_timeout_ms` 停稳超时保护。
+ * ================================================================== */
+
+/**
+ * @brief 启动"垂直下落抓取"。
+ * @param depth_mm 下落深度（mm，**正数 = 向下**）；传 0 则用 `g_params.track_descend_mm` 兜底。
+ * @return 1 = 已启动；0 = 拒绝（深度未指定 / 已有一次下落未取走结果）
+ *
+ * ⚠️ 深度没有任何默认值来源时**直接拒绝**（回 ERR_EXEC），
+ *    绝不猜一个深度让机械臂往下扎。
+ */
+uint8_t App_Track_StartDescend(int16_t depth_mm);
+
+/** 1 = 下落抓取正在进行中（MOVE/SETTLE 阶段）。 */
+uint8_t App_Track_DescendBusy(void);
+
+/** 下落抓取的一次性结果：1 = 已到位并已下发夹取；0 = 超时/逆解失败。 */
+uint8_t App_Track_DescendLastOk(void);
+
+/** 取走结果、复位状态（调用方读完 LastOk 后必须调，否则下一次 0x0E 会被拒）。 */
+void App_Track_DescendClear(void);
+
+/** 打印下落抓取的结果一行（**只能在 5ms 低频上下文调**，不在 1kHz 任务里调）。 */
+void App_Track_DescendReport(void);
+
 #endif /* APP_TRACK_H */

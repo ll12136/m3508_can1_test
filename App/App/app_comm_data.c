@@ -113,6 +113,14 @@ static const Struct_Comm_Cmd s_cmds[] = {
      *   need_resp=0：不回帧，省带宽（视觉流 30~50Hz）*/
     {0x22U, COMM_ACT_TRACK_X,  0U, 0U},
     {0x23U, COMM_ACT_TRACK_Y,  0U, 0U},
+
+    /* ★★ 0x0E 垂直下落抓取（新方案：小步平移 -> 发停 -> 下落抓取）
+     *   帧 = `AA 0E ZONE dL dH 55`（A1/A2 = **小端 int16 下落深度 mm，正数向下**）
+     *   深度 0 -> 用 `g_params.track_descend_mm` 兜底；两者都为 0 -> 回 ERR_EXEC。
+     *   need_resp = 1：先回 OK，跑完（或失败）再回 DONE / ERR_EXEC ——
+     *   香橙派必须等 DONE 才能发下一条。
+     *   ⚠️ 只改 y、x 全程锁定（纯垂直、不横移），**到位核实后**才夹取。 */
+    {0x0EU, COMM_ACT_TRACK_DESCEND, 0U, 1U},
 };
 
 #define COMM_CMD_COUNT (sizeof(s_cmds) / sizeof(s_cmds[0]))
@@ -139,7 +147,13 @@ const Struct_Comm_Cmd *App_Comm_Lookup(uint8_t cmd_id)
 
 void App_Comm_DumpTable(void)
 {
-    static const char *acts[6] = { "占位", "编排动作", "跑点位", "夹取", "松手", "中止" };
+    /* ★ 动作名按 Enum_Comm_Action 的顺序排列（原来只写 6 项，
+     *   0x0A 之后的命令在 `comm` 里全被显示成"占位"——顺手补齐）。 */
+    static const char *acts[] = {
+        "占位", "编排动作", "跑点位", "夹取", "松手", "松开位",
+        "电机使能", "跟随增量", "跟随开关", "跟随X", "跟随Y", "下落抓取", "中止"
+    };
+    const uint8_t acts_n = (uint8_t)(sizeof(acts) / sizeof(acts[0]));
 
     Bsp_Serial_Printf("--- 指令表（%u 条）---\r\n", (unsigned)COMM_CMD_COUNT);
     Bsp_Serial_Printf("  CMD    动作      参数              完成后回报\r\n");
@@ -147,7 +161,7 @@ void App_Comm_DumpTable(void)
     for (uint8_t i = 0U; i < (uint8_t)COMM_CMD_COUNT; i++)
     {
         const Struct_Comm_Cmd *c = &s_cmds[i];
-        uint8_t a = (c->action < 6U) ? c->action : 0U;
+        uint8_t a = (c->action < acts_n) ? c->action : 0U;
 
         Bsp_Serial_Printf("  0x%02X   %-8s  ", (unsigned)c->cmd_id, acts[a]);
 
