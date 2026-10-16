@@ -97,6 +97,13 @@ static const Struct_Comm_Cmd s_cmds[] = {
     {0x20U, COMM_ACT_TRACK,    0U, 0U},
     /* ★ 0x21 跟随开关：SUB(帧第4字节) = 0 关 / 1 开（开成功回 OK，失败回 ERR_EXEC）*/
     {0x21U, COMM_ACT_TRACK_EN, 0U, 1U},
+    /* ★★ 方案 A：绝对坐标（推荐）——两帧连发，SUB=低字节、A3=高字节（小端 int16 mm）
+     *   AA 22 ZONE xL xH 55   （X）
+     *   AA 23 ZONE yL yH 55   （Y）
+     *   机械臂侧只在两帧于 20ms 内到齐时才更新目标（成对生效），丢帧/错序不会斜走。
+     *   need_resp=0：不回帧，省带宽（视觉流 30~50Hz）*/
+    {0x22U, COMM_ACT_TRACK_X,  0U, 0U},
+    {0x23U, COMM_ACT_TRACK_Y,  0U, 0U},
 };
 
 #define COMM_CMD_COUNT (sizeof(s_cmds) / sizeof(s_cmds[0]))

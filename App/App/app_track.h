@@ -37,6 +37,20 @@ uint8_t App_Track_IsActive(void);
 /** 上位机增量（mm）：相对**当前目标**加减。dx/dy 建议 ±1..±127。 */
 void App_Track_SetDeltaMm(int16_t dx_mm, int16_t dy_mm);
 
+/**
+ * ★ 方案 A（推荐，2026-10-16 用户选定）：上位机发**绝对坐标**，帧自包含、可自校正。
+ * 用法：**两帧连发**，`SUB`=低字节、`A3`=高字节（小端 int16，单位 mm）：
+ *     AA 22 ZONE xL xH 55      （X）
+ *     AA 23 ZONE yL yH 55      （Y）
+ * 只有 X/Y **两帧都在 APP_TRACK_PAIR_MS 内到齐**才更新目标（否则整对丢弃，
+ * 等下一对）—— 这样丢帧/错序都不会让机械臂"斜着走一下"。
+ */
+void App_Track_SetAbsX(int16_t x_mm);
+void App_Track_SetAbsY(int16_t y_mm);
+
+/** 一对 X/Y 允许的最大间隔（ms）：超过就丢弃这一对。 */
+#define APP_TRACK_PAIR_MS 20U
+
 /** 直接设绝对目标（mm）；调试台 `track <x> <y>` 用。 */
 void App_Track_SetTargetMm(float x_mm, float y_mm);
 

@@ -25,6 +25,14 @@ static float    s_cmd_y    = 0.0f;
 static uint32_t s_last_ms  = 0U;     /* 最近一次收到目标的时刻 */
 static int8_t   s_elbow    = -1;     /* 上次选的支解：1=肘上、0=另一支、-1=未知 */
 
+/* ★ 方案 A：绝对坐标 X/Y 的"成对生效"暂存 */
+static int16_t  s_val_x  = 0;
+static int16_t  s_val_y  = 0;
+static uint32_t s_ms_x   = 0U;
+static uint32_t s_ms_y   = 0U;
+static uint8_t  s_pend_x = 0U;
+static uint8_t  s_pend_y = 0U;
+
 #define TRACK_TICK_DT_S   0.001f     /* 1kHz */
 #define TRACK_DEADBAND_MM 1.0f       /* 误差小于这个就不再动，避免抖 */
 #define TRACK_R_MIN_MM    80.0f      /* 可达环带内边界（保护，避免贴近基座） */
@@ -95,6 +103,10 @@ void App_Track_Init(void)
     s_cmd_x = s_cmd_y = 0.0f;
     s_last_ms = 0U;
     s_elbow = -1;
+    s_pend_x = 0U;
+    s_pend_y = 0U;
+    s_val_x = s_val_y = 0;
+    s_ms_x = s_ms_y = 0U;
 }
 
 uint8_t App_Track_Start(void)
@@ -166,6 +178,55 @@ void App_Track_SetTargetMm(float x_mm, float y_mm)
     track_clamp_reachable(&s_tgt_x, &s_tgt_y);
     s_have_tgt = 1U;
     s_last_ms  = HAL_GetTick();
+}
+
+/* ------------------------------------------------------------------
+ * ★ 方案 A：绝对坐标 X/Y 两帧"成对生效"
+ * ------------------------------------------------------------------ */
+static void track_apply_abs(void)
+{
+    uint32_t dx;
+
+    if ((s_pend_x == 0U) || (s_pend_y == 0U))
+    {
+        return;                              /* 还没凑齐一对 */
+    }
+    dx = (s_ms_x > s_ms_y) ? (s_ms_x - s_ms_y) : (s_ms_y - s_ms_x);
+    if (dx > (uint32_t)APP_TRACK_PAIR_MS)    /* 两帧间隔太大：整对丢弃 */
+    {
+        s_pend_x = 0U;
+        s_pend_y = 0U;
+        return;
+    }
+
+    s_pend_x = 0U;
+    s_pend_y = 0U;                            /* 一对用掉即清，等下一对 */
+
+    App_Track_SetTargetMm((float)s_val_x, (float)s_val_y);
+}
+
+void App_Track_SetAbsX(int16_t x_mm)
+{
+    if (s_active == 0U)
+    {
+        return;
+    }
+    s_val_x  = x_mm;
+    s_ms_x   = HAL_GetTick();
+    s_pend_x = 1U;
+    track_apply_abs();
+}
+
+void App_Track_SetAbsY(int16_t y_mm)
+{
+    if (s_active == 0U)
+    {
+        return;
+    }
+    s_val_y  = y_mm;
+    s_ms_y   = HAL_GetTick();
+    s_pend_y = 1U;
+    track_apply_abs();
 }
 
 void App_Track_Tick(void)

@@ -27,6 +27,8 @@ typedef enum
     COMM_ACT_OPEN,          /* 夹爪松手 */
     COMM_ACT_TRACK,         /* ★ 视觉跟随：SUB/A3 两字节 = dx/dy 增量（int8，mm）*/
     COMM_ACT_TRACK_EN,      /* ★ 视觉跟随开关：SUB = 0 关 / 1 开（1 失败回 ERR_EXEC）*/
+    COMM_ACT_TRACK_X,       /* ★ 方案 A：绝对 X（SUB+A3 = 小端 int16，mm），成对生效 */
+    COMM_ACT_TRACK_Y,       /* ★ 方案 A：绝对 Y（同上） */
     COMM_ACT_STOP           /* 中止当前任务 */
 } Enum_Comm_Action;
 

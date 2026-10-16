@@ -377,6 +377,17 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub, uint8_t a3)
             s_exec_cnt++;
             break;
 
+        case COMM_ACT_TRACK_X:
+            /* 小端 int16 mm：SUB=低字节、A3=高字节 */
+            App_Track_SetAbsX((int16_t)((uint16_t)sub | ((uint16_t)a3 << 8)));
+            s_exec_cnt++;
+            break;
+
+        case COMM_ACT_TRACK_Y:
+            App_Track_SetAbsY((int16_t)((uint16_t)sub | ((uint16_t)a3 << 8)));
+            s_exec_cnt++;
+            break;
+
         case COMM_ACT_NONE:
         default:
             /* 占位：不做事，但仍然接受（回 OK）*/
@@ -418,8 +429,11 @@ static void handle_frame(const uint8_t *payload)
                           (unsigned)payload[3]);
     }
 
-    /* ---- 重传判定：窗口内同载荷 -> 丢 ---- */
-    if (s_dup_block_ms > 0U)
+    /* ---- 重传判定：窗口内同载荷 -> 丢 ----
+     * ★ 例外：视觉跟随是高频流，且"球的绝对坐标没变"本来就是正常情况，
+     *   不能当重传丢掉 ⇒ 0x20/0x22/0x23 不做重传过滤。 */
+    if ((s_dup_block_ms > 0U) &&
+        (cmd_id != 0x20U) && (cmd_id != 0x22U) && (cmd_id != 0x23U))
     {
         uint8_t same = 1U;
         for (uint8_t i = 0U; i < 4U; i++)
