@@ -313,7 +313,7 @@ void Bsp_Comm_Dump(void)
     Bsp_Serial_Printf("  TX: 回应帧=%lu  字节=%lu\r\n",
                       (unsigned long)s_resp_sent,
                       (unsigned long)s_tx_bytes);
-    Bsp_Serial_Printf("  USART6 硬件收字节=%lu  缓冲丢弃=%lu\r\n",
+    Bsp_Serial_Printf("  协议口硬件收字节=%lu  缓冲丢弃=%lu\r\n",
                       (unsigned long)Bsp_Serial6_RxTotal(),
                       (unsigned long)Bsp_Serial6_RxDropped());
 }

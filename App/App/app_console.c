@@ -119,7 +119,7 @@ static void console_help(void)
     Bsp_Serial_Printf("  brakep <关节> <current> <gain>   制动强度（底噪+比例）\r\n");
     Bsp_Serial_Printf("  adapt <关节> on|off              自适应补偿（默认开）\r\n");
     Bsp_Serial_Printf("  adaptp <关节> <start> <max> <step>  自适应参数\r\n");
-    Bsp_Serial_Printf("  comm [echo|test|send|seq]       香橙派通信（USART6）\r\n");
+    Bsp_Serial_Printf("  comm [echo|test|send|seq]       香橙派通信（USART1 PA9/PB7）\r\n");
     Bsp_Serial_Printf("  prog [dry|run <n>|runall|stop|pnt <n>]  夹取任务层\r\n");
     Bsp_Serial_Printf("  table                            看两个关节的补偿表\r\n");
     Bsp_Serial_Printf("  table <关节> [clear|reset]       清空 / 恢复出厂表\r\n");

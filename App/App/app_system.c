@@ -206,7 +206,7 @@ void App_System_Init(void)
     /* 夹取任务层：只初始化状态，不自动执行任何动作。 */
     App_Prog_Init();
 
-    /* 香橙派通信（USART6）：先起硬件接收，再起应用层。
+    /* 香橙派通信（USART1 PA9/PB7）：先起硬件接收，再起应用层。
      * 顺序不能反 —— app 层要拉字节时，bsp 层的缓冲得先挂上。 */
     Bsp_Serial6_Init();
     Bsp_Comm_Init();
