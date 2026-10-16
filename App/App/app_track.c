@@ -672,6 +672,58 @@ uint8_t App_Track_StartDescend(int16_t depth_mm)
     return 1U;
 }
 
+/* ==================================================================
+ * ★★ 新方案（2026-10-16）：**单步平移**（协议指令 0x24）
+ * ------------------------------------------------------------------
+ * 与 `0x20`（帧内直接给 dx/dy 毫米）的区别：**每步走多远是臂侧的变量**
+ * `g_params.track_step_mm`，香橙派只说"方向 + 步数" ⇒ 它不必知道 mm 刻度。
+ * 复用 `0x20` 同一条增量通道（`App_Track_SetDeltaMm`），动力学完全一致。
+ * ⚠️ 本函数由**5ms 协议任务**调用（不在 1kHz 里），所以可以打印；
+ *    但 `0x24` 是高频指令 ⇒ **未配置的提示只打一次**，绝不刷屏
+ *    （9600 波特下刷屏会把协议任务堵死、丢帧）。
+ * ================================================================== */
+uint8_t App_Track_Step(int8_t steps, uint8_t dir_code)
+{
+    static uint8_t s_warned_unset = 0U;
+    float mm;
+    float dx = 0.0f;
+    float dy = 0.0f;
+
+    if (g_params.track_step_mm <= 0.0f)
+    {
+        if (s_warned_unset == 0U)
+        {
+            s_warned_unset = 1U;
+            Bsp_Serial_Printf(">> [单步] 未设置步长：请设 g_params.track_step_mm"
+                              "（mm）—— 本提示只打一次\r\n");
+        }
+        return 0U;
+    }
+
+    if (steps == 0)
+    {
+        return 1U;                    /* 空步：当合法指令忽略（别当错误）*/
+    }
+
+    mm = fabsf((float)steps) * g_params.track_step_mm;
+
+    switch (dir_code)
+    {
+        case 0U: dx =  mm; break;     /* +x */
+        case 1U: dx = -mm; break;     /* −x */
+        case 2U: dy =  mm; break;     /* +y */
+        case 3U: dy = -mm; break;     /* −y */
+        default:
+            Bsp_Serial_Printf(">> [单步] 方向码 %u 非法（0=+x 1=−x 2=+y 3=−y）\r\n",
+                              (unsigned)dir_code);
+            return 0U;
+    }
+
+    /* 与 0x20 走同一条路：累加到 s_tgt_x/y（未开跟随时会被静默丢弃并计入 in）*/
+    App_Track_SetDeltaMm((int16_t)dx, (int16_t)dy);
+    return 1U;
+}
+
 /** 下落一步（**1kHz 调用，禁止打印**）。 */
 static void track_descend_tick(void)
 {

@@ -121,6 +121,17 @@ static const Struct_Comm_Cmd s_cmds[] = {
      *   香橙派必须等 DONE 才能发下一条。
      *   ⚠️ 只改 y、x 全程锁定（纯垂直、不横移），**到位核实后**才夹取。 */
     {0x0EU, COMM_ACT_TRACK_DESCEND, 0U, 1U},
+
+    /* ★★ 0x24 单步平移（新方案主用：**每步距离是臂侧的变量**，香橙派只管方向）
+     *   帧 = `AA 24 ZONE n DIR 55`
+     *     A1(`n`  ) = 步数，**有符号 int8**（±1、±2…；0 = 空步）
+     *     A2(`DIR`) = 方向码：`0`=+x、`1`=−x、`2`=+y、`3`=−y
+     *   实际位移 = |n| × `g_params.track_step_mm`（该值为 0 时本指令回绝）。
+     *   need_resp = 0：与 `0x20` 一致**不回帧**（高频流不占带宽）；
+     *   香橙派靠相机闭环判断"够了没有"，够了就发 `0x21 A1=0` 停。
+     *   ⚠️ 只在**已开跟随**（`0x21 A1=1` 且电机使能）时生效，
+     *     未开时静默丢弃 —— 该情形由 `track dbg 1` 的 `in` 计数可见。 */
+    {0x24U, COMM_ACT_TRACK_STEP, 0U, 0U},
 };
 
 #define COMM_CMD_COUNT (sizeof(s_cmds) / sizeof(s_cmds[0]))
@@ -151,7 +162,8 @@ void App_Comm_DumpTable(void)
      *   0x0A 之后的命令在 `comm` 里全被显示成"占位"——顺手补齐）。 */
     static const char *acts[] = {
         "占位", "编排动作", "跑点位", "夹取", "松手", "松开位",
-        "电机使能", "跟随增量", "跟随开关", "跟随X", "跟随Y", "下落抓取", "中止"
+        "电机使能", "跟随增量", "跟随开关", "跟随X", "跟随Y", "下落抓取",
+        "单步平移", "中止"
     };
     const uint8_t acts_n = (uint8_t)(sizeof(acts) / sizeof(acts[0]));
 

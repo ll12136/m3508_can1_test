@@ -32,6 +32,7 @@ typedef enum
     COMM_ACT_TRACK_X,       /* ★ 方案 A：绝对 X（SUB+A3 = 小端 int16，mm），成对生效 */
     COMM_ACT_TRACK_Y,       /* ★ 方案 A：绝对 Y（同上） */
     COMM_ACT_TRACK_DESCEND, /* ★★ 新方案：**垂直下落抓取**（在当前位置只往下走，到位后夹取）*/
+    COMM_ACT_TRACK_STEP,    /* ★★ 新方案：**单步平移**（A1=步数 int8，A2=方向码；步长=g_params.track_step_mm）*/
     COMM_ACT_STOP           /* 中止当前任务 */
 } Enum_Comm_Action;
 

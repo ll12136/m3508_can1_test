@@ -441,6 +441,21 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub, uint8_t a3)
             break;                     /* 交由 handle_frame 回 OK，跑完走 TaskLoop */
         }
 
+        /* ---- ★★ 新方案：单步平移（0x24）----
+         * A1 = 步数（有符号 int8）、A2 = 方向码（0=+x 1=−x 2=+y 3=−y）；
+         * **实际位移 = |步数| × `g_params.track_step_mm`**（臂侧变量，
+         * 所以香橙派不必知道 mm 刻度、也不必做像素→mm 标定）。
+         * need_resp=0（与 0x20 一致）：高频流不回帧，靠相机闭环判断"够了没有"。
+         * 未配置步长 / 方向码非法 -> `App_Track_Step()` 返回 0 -> 如实回 ERR_EXEC。 */
+        case COMM_ACT_TRACK_STEP:
+            if (App_Track_Step((int8_t)sub, a3) == 0U)
+            {
+                respond(COMM_ST_ERR_EXEC, c->cmd_id);
+                return 1U;
+            }
+            s_exec_cnt++;
+            break;
+
         case COMM_ACT_NONE:
         default:
             /* 占位：不做事，但仍然接受（回 OK）*/
