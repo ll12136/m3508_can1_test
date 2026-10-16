@@ -63,6 +63,41 @@ static void app_system_banner(void)
     }
 }
 
+/* ==================================================================
+ * 开机自检：USART1 / USART6 各发一次 ASCII "12136"
+ * ------------------------------------------------------------------
+ * 目的：证明**两路串口都没死** —— 不只是初始化过，而是真的能把字节发出去。
+ *
+ * 形式（按需求）：ASCII `12136`，**5 字节，不带结尾换行或结束符**。
+ *
+ * 两路完全独立：bsp_serial.c 里 `s_port1` / `s_port6` 各自持有
+ * `Struct_SerialPort` 和自己的 huart，TX 走 HAL 轮询、**没有共用的发送
+ * 缓冲**，因此一路失败不影响另一路：
+ *   USART1  PA9/PB7   115200 8N1  <-> 电脑（调试口；⚠️ 外壳丝印是 "UART2"）
+ *   USART6  PG14/PG9  115200 8N1  <-> 香橙派（⚠️ 外壳丝印是 "UART1"）
+ *
+ * ⚠️ 调用时机在 `osKernelStart()` **之前**（main.c:102 vs :110），
+ *    所以只能用**不加锁**的 `Bsp_Serial_Write` / `Bsp_Serial6_Write`；
+ *    `Bsp_Serial_Printf` 内部走互斥锁，这个阶段不能用。
+ *
+ * 边界行为（需求里"待补充"的部分，这里取最保守做法）：
+ *   · 串口未初始化 / 被占用 / 发送失败 -> **直接返回**：发送是有界超时的
+ *     阻塞 HAL，失败**不重试、不等待、不死循环**，不会卡住启动；
+ *   · 不干扰 USART6 的协议语义：只发这 5 个字节，不掺任何文本；
+ *   · **只发一次**：本函数仅由 `App_System_Init()` 末尾调用，不进主循环。
+ * ================================================================== */
+static void boot_selftest_uart12136(void)
+{
+    static const uint8_t s_token[5] = { '1', '2', '1', '3', '6' };
+
+    /* USART1：先给一行提示（**不含 token 的数字**，方便比对），再发裸 token */
+    Bsp_Serial_WriteString("\r\n[boot] uart selftest, token follows: ");
+    Bsp_Serial_Write(s_token, (uint16_t)sizeof(s_token));
+
+    /* USART6：只发这 5 个字节，不给香橙派链路上掺文本 */
+    Bsp_Serial6_Write(s_token, (uint16_t)sizeof(s_token));
+}
+
 void App_System_Init(void)
 {
     /* ------------------------------------------------------------------
@@ -153,6 +188,10 @@ void App_System_Init(void)
     /* 参数集中应用：把 g_params 全量灌进各模块运行时状态。
      * 必须在各模块 Init 之后、返回 main 启动任务之前调用。 */
     App_Params_Apply();
+
+    /* ★ 开机自检：两路串口各发一次 "12136"（只发一次）。
+     *   放在这里 = 两个串口都初始化完之后、osKernelStart() 之前。 */
+    boot_selftest_uart12136();
 }
 
 void App_System_OnStackOverflow(const char *task_name)
