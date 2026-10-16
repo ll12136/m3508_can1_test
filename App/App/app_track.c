@@ -8,6 +8,7 @@
 #include "app_kin.h"
 #include "alg_kinematics.h"
 #include "bsp_serial.h"
+#include "app_console.h"   /* App_Console_FmtF（%.f 被 nano.specs 砍掉，必须走它） */
 #include "dvc_m3508.h"
 
 #include <math.h>
@@ -35,6 +36,31 @@ static uint8_t  s_pend_y = 0U;
 
 /* ★ 进入跟随时把原来的"末端指向"存下来，退出时还原 */
 static float    s_end_dir_saved = 0.0f;
+
+/* ==================================================================
+ * ★ 观测计数器（2026-10-16 排查"不跟随"新增）—— **纯计数，不改任何控制逻辑**
+ * ------------------------------------------------------------------
+ * 为什么必须有：跟随链路有 4 条**静默 return** 路径
+ *   ① 没进跟随就收到目标（SetAbsX/Y / SetDeltaMm 直接 return）
+ *   ② X/Y 两帧超过 APP_TRACK_PAIR_MS ⇒ 整对丢弃
+ *   ③ 目标超过 track_stale_ms ⇒ Tick 返回
+ *   ④ 落在死区 / 逆解不可达 ⇒ Tick 返回
+ * 而 0x22/0x23 是 need_resp=0 的高频帧、**不回帧**，所以上述任一条发生时，
+ * 从外部看与"程序坏了"完全一样，无法区分。这里逐条计数，使断点可判。
+ * ================================================================== */
+static uint8_t  s_dbg        = 0U;    /* 0=关 1=汇总 2=另加逐帧丢弃行 */
+static uint32_t s_c_rx22     = 0U;    /* 收到 0x22 帧 */
+static uint32_t s_c_rx23     = 0U;    /* 收到 0x23 帧 */
+static uint32_t s_c_pair_ok  = 0U;    /* X/Y 成对生效 -> 目标已更新 */
+static uint32_t s_c_pair_drop= 0U;    /* 两帧超窗 -> 整对丢弃 */
+static uint32_t s_c_inactive = 0U;    /* 收到目标但**没在跟随** -> 静默丢弃 */
+static uint32_t s_c_stale    = 0U;    /* Tick: 无目标 / 超过 track_stale_ms */
+static uint32_t s_c_dead     = 0U;    /* Tick: 已在死区内 */
+static uint32_t s_c_ikfail   = 0U;    /* Tick: 无可用逆解 */
+static uint32_t s_c_tx       = 0U;    /* Tick: 真正下发关节设定点 */
+static uint32_t s_c_start_ok = 0U;    /* Start 成功 */
+static uint32_t s_c_start_fail=0U;    /* Start 失败（电机未使能）*/
+static uint32_t s_c_tick      = 0U;   /* Tick 被调用次数（用于确认 1kHz 任务在跑）*/
 
 #define TRACK_TICK_DT_S   0.001f     /* 1kHz */
 #define TRACK_DEADBAND_MM 1.0f       /* 误差小于这个就不再动，避免抖 */
@@ -119,6 +145,11 @@ uint8_t App_Track_Start(void)
 
     if (App_Motor_IsEnabled() == 0U)
     {
+        s_c_start_fail++;
+        if (s_dbg != 0U)
+        {
+            Bsp_Serial_Printf("[TRK] start FAIL motor off\r\n");
+        }
         return 0U;                       /* 必须先 motor on */
     }
 
@@ -151,6 +182,16 @@ uint8_t App_Track_Start(void)
     s_have_tgt = 0U;
     s_elbow    = -1;
     s_last_ms  = HAL_GetTick();
+    s_c_start_ok++;
+    if (s_dbg != 0U)
+    {
+        char s1[12];
+        char s2[12];
+        App_Console_FmtF(s1, (int)sizeof(s1), s_cmd_x, 0U);
+        App_Console_FmtF(s2, (int)sizeof(s2), s_cmd_y, 0U);
+        /* ≤48 字符：9600 波特下约 50ms 阻塞，由 5ms 协议任务调用，可接受 */
+        Bsp_Serial_Printf("[TRK] start OK at %s,%s\r\n", s1, s2);
+    }
     return 1U;
 }
 
@@ -173,6 +214,7 @@ void App_Track_SetDeltaMm(int16_t dx_mm, int16_t dy_mm)
 {
     if (s_active == 0U)
     {
+        s_c_inactive++;              /* ★ 断点①：没进跟随就收到目标 */
         return;
     }
     s_tgt_x += (float)dx_mm;
@@ -211,12 +253,19 @@ static void track_apply_abs(void)
     {
         s_pend_x = 0U;
         s_pend_y = 0U;
+        s_c_pair_drop++;                     /* ★ 断点②：X/Y 超窗 */
+        if (s_dbg >= 2U)
+        {
+            /* 本函数由 5ms 协议任务调用，**不在 1kHz 任务里** ⇒ 打印安全 */
+            Bsp_Serial_Printf("[TRK] pair drop dt=%lums\r\n", (unsigned long)dx);
+        }
         return;
     }
 
     s_pend_x = 0U;
     s_pend_y = 0U;                            /* 一对用掉即清，等下一对 */
 
+    s_c_pair_ok++;                           /* ★ 成对生效：目标已更新 */
     App_Track_SetTargetMm((float)s_val_x, (float)s_val_y);
 }
 
@@ -224,8 +273,11 @@ void App_Track_SetAbsX(int16_t x_mm)
 {
     if (s_active == 0U)
     {
+        s_c_inactive++;              /* ★ 断点①：没进跟随就收到 X */
+        s_c_rx22++;
         return;
     }
+    s_c_rx22++;
     s_val_x  = x_mm;
     s_ms_x   = HAL_GetTick();
     s_pend_x = 1U;
@@ -236,8 +288,11 @@ void App_Track_SetAbsY(int16_t y_mm)
 {
     if (s_active == 0U)
     {
+        s_c_inactive++;              /* ★ 断点①：没进跟随就收到 Y */
+        s_c_rx23++;
         return;
     }
+    s_c_rx23++;
     s_val_y  = y_mm;
     s_ms_y   = HAL_GetTick();
     s_pend_y = 1U;
@@ -253,6 +308,8 @@ void App_Track_Tick(void)
     const Struct_Kin_Solution *pick = NULL;
     float vmax;
 
+    s_c_tick++;                     /* ★ 只要在涨就说明 1kHz 任务活着（本函数禁打印）*/
+
     if (s_active == 0U)
     {
         return;
@@ -262,6 +319,7 @@ void App_Track_Tick(void)
     if ((s_have_tgt == 0U) ||
         ((HAL_GetTick() - s_last_ms) > (uint32_t)g_params.track_stale_ms))
     {
+        s_c_stale++;                /* ★ 断点③：没目标 / 超过 track_stale_ms */
         return;
     }
 
@@ -271,6 +329,7 @@ void App_Track_Tick(void)
 
     if (dist <= TRACK_DEADBAND_MM)
     {
+        s_c_dead++;                      /* ★ 断点④之一：已在死区内 */
         return;                          /* 已经到点，别抖 */
     }
 
@@ -294,6 +353,7 @@ void App_Track_Tick(void)
     track_now_angles(&t1, &t2, &ok);
     if (ok == 0U)
     {
+        s_c_ikfail++;                    /* ★ 断点④之二：取不到关节角 */
         return;
     }
 
@@ -317,6 +377,7 @@ void App_Track_Tick(void)
 
     if (pick == NULL)
     {
+        s_c_ikfail++;                    /* ★ 断点④之三：两支逆解都不可达 */
         return;                          /* 都不可达：等下一个目标 */
     }
 
@@ -339,6 +400,7 @@ void App_Track_Tick(void)
 
     App_Motor_PosStart(APP_JOINT_SHOULDER, pick->T1);
     App_Motor_PosStart(APP_JOINT_ELBOW,    pick->T2);
+    s_c_tx++;                                /* ★ 真正下发成功（执行段的最有力证据）*/
 
     s_cmd_x = nx;
     s_cmd_y = ny;
@@ -354,4 +416,78 @@ void App_Track_Status(void)
                       (double)g_params.track_vmax_mm_s,
                       (unsigned)g_params.track_stale_ms,
                       (double)(g_params.track_end_dir_rad * 57.29578f));
+}
+
+/* ==================================================================
+ * ★ 观测/日志实现（2026-10-16 排查"不跟随"新增）
+ * ------------------------------------------------------------------
+ * 打印预算（**这条决定了本函数怎么设计，别照抄普通调试打印**）：
+ *   调试台 = 软件串口 PF0/PF1 @9600 8N1 ⇒ 约 1.04 ms/字节；
+ *   一行 45 字符 ≈ 47 ms。所以：
+ *     · 每次调用**只打一行**（三行轮转），把单次阻塞控制在 ~50ms；
+ *     · 调用点必须是 5ms 协议任务并再节流到 500ms（见 freertos.c）；
+ *     · **严禁**在 1kHz 的 App_Track_Tick() 里调用本函数。
+ * ================================================================== */
+void App_Track_SetDebug(uint8_t level)
+{
+    s_dbg = (level > 2U) ? 2U : level;
+}
+
+uint8_t App_Track_GetDebug(void)
+{
+    return s_dbg;
+}
+
+void App_Track_ResetStats(void)
+{
+    s_c_rx22      = 0U; s_c_rx23      = 0U;
+    s_c_pair_ok   = 0U; s_c_pair_drop = 0U;
+    s_c_inactive  = 0U; s_c_stale     = 0U;
+    s_c_dead      = 0U; s_c_ikfail    = 0U;
+    s_c_tx        = 0U; s_c_tick      = 0U;
+    s_c_start_ok  = 0U; s_c_start_fail= 0U;
+}
+
+void App_Track_DumpStats(void)
+{
+    static uint8_t rot = 0U;
+    char a[16];
+    char b[16];
+    char c[16];
+    char d[16];
+
+    if (s_dbg == 0U)
+    {
+        return;
+    }
+
+    switch (rot)
+    {
+        case 0U:
+            /* 断点①判据：inact>0 ⇒ 目标在收但跟随没开 */
+            App_Console_FmtF(a, (int)sizeof(a), s_tgt_x, 0U);
+            App_Console_FmtF(b, (int)sizeof(b), s_tgt_y, 0U);
+            App_Console_FmtF(c, (int)sizeof(c), s_cmd_x, 0U);
+            App_Console_FmtF(d, (int)sizeof(d), s_cmd_y, 0U);
+            Bsp_Serial_Printf("[TRK] on=%u tgt=%s,%s cmd=%s,%s\r\n",
+                              (unsigned)s_active, a, b, c, d);
+            break;
+
+        case 1U:
+            /* 断点①/②判据：rx 涨而 ok 不涨 ⇒ 拆帧或超窗 */
+            Bsp_Serial_Printf("[TRK] rx=%lu,%lu ok=%lu dr=%lu in=%lu\r\n",
+                              (unsigned long)s_c_rx22, (unsigned long)s_c_rx23,
+                              (unsigned long)s_c_pair_ok, (unsigned long)s_c_pair_drop,
+                              (unsigned long)s_c_inactive);
+            break;
+
+        default:
+            /* 断点③/④判据：tx 不涨 ⇒ 卡在过期/死区/不可达；tk 不涨 ⇒ 1kHz 任务死了 */
+            Bsp_Serial_Printf("[TRK] st=%lu dd=%lu ik=%lu tx=%lu tk=%lu\r\n",
+                              (unsigned long)s_c_stale, (unsigned long)s_c_dead,
+                              (unsigned long)s_c_ikfail, (unsigned long)s_c_tx,
+                              (unsigned long)s_c_tick);
+            break;
+    }
+    rot = (uint8_t)((rot + 1U) % 3U);
 }

@@ -219,6 +219,12 @@ void StartArmCommTask(void *argument)
   /* USER CODE BEGIN StartArmCommTask */
   /* 薄桩：串口通信 / 命令行 / 轨迹规划。业务逻辑在 App/ 里。 */
   const uint32_t TASK_PERIOD_MS = 5U;
+  /* ★ 跟随链路观测节流（2026-10-16 排查"不跟随"新增）：
+   *   必须在**本任务（5ms）**里打印，绝不能在 1kHz 的 StartArmCtrlTask 里 ——
+   *   调试台是软件串口 PF0/PF1 @9600（≈1.04ms/字节），一行 ~45 字符 ≈ 47ms；
+   *   放在 1kHz 任务里会直接吹掉 1ms 周期并让电机控制环失步。
+   *   App_Track_DumpStats() 每次只打 1 行（3 行轮转），500ms 调一次 ⇒ 阻塞占比 <10%。 */
+  uint32_t track_dump_next = 0U;
 
   for (;;)
   {
@@ -226,6 +232,12 @@ void StartArmCommTask(void *argument)
     App_Report_TaskLoop(TASK_PERIOD_MS); /* 周期心跳 */
 
     App_Comm_TaskLoop();  /* 香橙派协议：拉字节 -> 解析帧 -> 执行 -> 回应 */
+
+    if ((int32_t)(HAL_GetTick() - track_dump_next) >= 0)
+    {
+      track_dump_next = HAL_GetTick() + 500U;
+      App_Track_DumpStats();             /* s_dbg==0 时内部直接返回（零开销）*/
+    }
 
     osDelay(TASK_PERIOD_MS);
   }

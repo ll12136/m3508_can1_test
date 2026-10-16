@@ -406,9 +406,24 @@ static void console_exec(char *line)
             App_Track_SetTargetMm((float)i1, (float)i2);
             Bsp_Serial_Printf("track goto %d %d\r\n", i1, i2);
         }
+        else if (sscanf(line, "track dbg %d", &i1) == 1)
+        {
+            /* ★ 跟随链路观测开关（2026-10-16 新增）：
+             *   0=关(默认) / 1=每 500ms 一行汇总 / 2=另加逐帧超窗丢弃行
+             *   真正打印由 5ms 协议任务节流调用 App_Track_DumpStats() 完成
+             *   —— 1kHz 的 Tick 里绝不打印（9600 波特 ≈1.04ms/字节）。 */
+            App_Track_SetDebug((uint8_t)i1);
+            Bsp_Serial_Printf(">> track dbg = %u\r\n", (unsigned)App_Track_GetDebug());
+        }
+        else if (strcmp(line, "track stats clr") == 0)
+        {
+            App_Track_ResetStats();
+            Bsp_Serial_Printf(">> track 计数器已清零\r\n");
+        }
         else
         {
             Bsp_Serial_Printf("用法: track | track on|off | track d <dx> <dy> | track goto <x> <y>\r\n");
+            Bsp_Serial_Printf("      track dbg <0|1|2>   (跟随链路观测开关) | track stats clr\r\n");
         }
     }
     else if (strcmp(line, "motor") == 0)

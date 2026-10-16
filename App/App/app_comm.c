@@ -358,6 +358,10 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub, uint8_t a3)
         case COMM_ACT_MOTOR_EN:
             App_Motor_Enable((sub != 0U) ? 1U : 0U);
             s_exec_cnt++;
+            /* ★ 跟随的前置条件就是"电机已使能"，所以这个结果必须可见：
+             *   0x21 开跟随失败时，真因在这里，不在 0x02。 */
+            Bsp_Serial_Printf(">> [电机] 使能 -> %s\r\n",
+                              (sub != 0U) ? "ON" : "OFF");
             break;
 
         case COMM_ACT_STOP:
@@ -377,12 +381,19 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub, uint8_t a3)
             {
                 if (App_Track_Start() == 0U)
                 {
+                    /* ★ 打印**真因**：前置条件是"电机已使能"（App_Track_Start()
+                     *   会查 App_Motor_IsEnabled()），达成手段是 0x0D A1=1 **或** 0x02。
+                     *   上位机侧的提示曾写成"还没完成 0x02"，与固件实际门控不符。 */
+                    Bsp_Serial_Printf(">> [跟随] 开启失败 -> ERR_EXEC"
+                                      "（真因：电机未使能，先发 0x0D A1=1 或 0x02）\r\n");
                     return 0U;      /* 电机未使能 ⇒ 回 ERR_EXEC */
                 }
+                Bsp_Serial_Printf(">> [跟随] 已进入跟随（0x21 A1=1）\r\n");
             }
             else
             {
                 App_Track_Stop();
+                Bsp_Serial_Printf(">> [跟随] 已退出跟随（0x21 A1=0）\r\n");
             }
             s_exec_cnt++;
             break;
