@@ -49,6 +49,7 @@ set(SOURCES
     App/Bsp/bsp_can.c
     App/Bsp/bsp_led.c
     App/Bsp/bsp_serial.c
+    App/Bsp/bsp_swuart.c
     App/Bsp/bsp_buzzer.c
     App/Bsp/bsp_servo.c
     App/Bsp/bsp_comm.c

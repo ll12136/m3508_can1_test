@@ -2,17 +2,17 @@
  * @file    bsp_serial.h
  * @brief   板级驱动：调试串口输出（printf 重定向）。
  *
- * 本工程两路串口的分工（★ **2026-10-16 起角色被临时对调，见下**）：
- *   USART1  PA9=TX / PB7=RX   <-> 电脑（调试输出 / 命令行）
- *   USART6  PG14=TX / PG9=RX  <-> 香橙派（GRASP_POSE 等协议）
+ * 本工程串口分工（★ 2026-10-16 起改为"软件串口做调试台"）：
+ *   **调试台**   = **软件串口 PF0(TX)/PF1(RX) @9600 8N1** —— `Bsp_Serial_*` / printf
+ *                 （板上 8-pin 可配置 I/O 排针：pin8=PF0、pin6=PF1、pin2=GND）
+ *   **香橙派协议** = **USART1 PA9=TX / PB7=RX @115200** —— `Bsp_Serial6_*` / `Bsp_Comm_*`
+ *                 （外壳丝印 "UART2" 的 4pin 口：1=RXD、2=TXD、3=GND、4=5V）
+ *   **USART6**（PG14/PG9，丝印 "UART1" 的 3pin 口）**已弃用**：PG9 被外部低阻按住、
+ *                 一个字节都收不到（详见 App/Docs/指令表.md 与诊断记录）。
  *
- * ★★ **临时对调（2026-10-16）**：USART6 的 RX（PG9）被外部拉低、收不到任何
- *    字节，而 USART1 收发正常。为让协议先能用，`bsp_serial.c` 顶部的
- *    `PORT_CONSOLE` / `PORT_LINK` 已互换 ⇒ **实际运行**时：
- *      · `Bsp_Serial_*`（调试台/printf）物理走 **USART6 / PG14**（⚠️ 只能看、不能敲）
- *      · `Bsp_Serial6_*`（香橙派协议）物理走 **USART1 / PA9/PB7**（收发可用）
- *    接线必须跟着改：对端→PA9/PB7，调试终端→PG14。恢复只需把那两个宏换回来。
- *    函数名仍保留原名（`Bsp_Serial6_*` 现在指向 USART1），读代码时以此说明为准。
+ * 软件串口实现见 `bsp_swuart.c`（TX = DWT 位定时，RX = TIM6 四倍过采样中断）。
+ * 函数名沿用历史命名：`Bsp_Serial_*` = 调试台、`Bsp_Serial6_*` = 协议口；
+ * 具体指向哪个后端由 `bsp_serial.c` 顶部的 `PORT_CONSOLE` / `PORT_LINK` 宏决定。
  *
  * ⚠️ C 板外壳丝印是**错位的**，别按丝印接：
  *     丝印 "UART2"（4pin）才是实际 USART1；
@@ -123,6 +123,12 @@ uint32_t Bsp_Serial6_RxDropped(void);
 
 /** 端口名（"USART6"）。 */
 const char *Bsp_Serial6_PortName(void);
+
+/** 调试台当前是否是**软件串口**后端：1 = 是（PF0/PF1 @9600，无 BRR）。 */
+uint8_t Bsp_Serial_IsSoftware(void);
+
+/** 软件串口收到一个字节时由 TIM6 中断调用（中断上下文，只入队）。 */
+void Bsp_Serial_SwUartPushByte(uint8_t b);
 
 #ifdef __cplusplus
 }

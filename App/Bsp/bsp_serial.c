@@ -40,6 +40,8 @@
 #include "cmsis_os.h"
 #include "FreeRTOS.h"
 
+#include "bsp_swuart.h"   /* 软件串口（PF0/PF1, 9600）：顶上调试台角色 */
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,10 +65,15 @@
 /** APB2 = 84MHz，84000000/115200 = 729.166 = 0x2D9 */
 #define BSP_SERIAL_BRR_EXPECT   0x2D9U
 
+/** 端口后端类型：硬件 USART（HAL）或软件位操作串口（见 bsp_swuart.c） */
+#define PORT_KIND_HW   0U
+#define PORT_KIND_SW   1U
+
 typedef struct
 {
-    UART_HandleTypeDef *huart;
-    USART_TypeDef      *instance;
+    uint8_t             kind;      /* PORT_KIND_* */
+    UART_HandleTypeDef *huart;     /* 软件端口为 NULL */
+    USART_TypeDef      *instance;  /* 软件端口为 NULL */
     const char         *name;
 
     /* 接收环形缓冲（中断写、任务读） */
@@ -84,6 +91,7 @@ typedef struct
 
 static volatile uint8_t  s_rx1_buf[SERIAL1_RX_BUFSZ];
 static volatile uint8_t  s_rx6_buf[SERIAL6_RX_BUFSZ];
+static volatile uint8_t  s_rx_sw_buf[SERIAL1_RX_BUFSZ];
 
 static Struct_SerialPort s_port1 =
 {
@@ -97,6 +105,17 @@ static Struct_SerialPort s_port6 =
 {
     .huart = &huart6, .instance = USART6, .name = "USART6",
     .rx_buf = s_rx6_buf, .rx_size = SERIAL6_RX_BUFSZ,
+    .rx_head = 0U, .rx_tail = 0U, .rx_byte = 0U,
+    .rx_total = 0U, .rx_drop = 0U,
+};
+
+/* ★ 软件串口（PF0=TX / PF1=RX，9600 8N1）—— 顶上原本 USART1 的"调试台"角色。
+ *   实现见 bsp_swuart.c：TX 用 DWT 位定时，RX 用 TIM6 四倍过采样中断。 */
+static Struct_SerialPort s_port_sw =
+{
+    .kind = PORT_KIND_SW, .huart = NULL, .instance = NULL,
+    .name = "SWUART(PF0/PF1,9600)",
+    .rx_buf = s_rx_sw_buf, .rx_size = SERIAL1_RX_BUFSZ,
     .rx_head = 0U, .rx_tail = 0U, .rx_byte = 0U,
     .rx_total = 0U, .rx_drop = 0U,
 };
@@ -128,6 +147,12 @@ static void port_start_rx(Struct_SerialPort *p)
     p->rx_total = 0U;
     p->rx_drop  = 0U;
 
+    if (p->kind == PORT_KIND_SW)
+    {
+        Bsp_SwUart_StartRx();
+        return;
+    }
+
     /* 挂上第一次接收；之后每次收满都在回调里自动续挂，形成常驻监听。 */
     (void)HAL_UART_Receive_IT(p->huart, &p->rx_byte, 1U);
 }
@@ -154,6 +179,13 @@ static HAL_StatusTypeDef port_write(Struct_SerialPort *p, const uint8_t *buf, ui
     {
         return HAL_ERROR;
     }
+
+    if (p->kind == PORT_KIND_SW)
+    {
+        Bsp_SwUart_WriteBytes(buf, len);   /* 位操作阻塞发送，无 HAL 状态可返 */
+        return HAL_OK;
+    }
+
     return HAL_UART_Transmit(p->huart, (uint8_t *)buf, len,
                              BSP_SERIAL_TX_TIMEOUT_MS);
 }
@@ -164,7 +196,14 @@ static HAL_StatusTypeDef port_write(Struct_SerialPort *p, const uint8_t *buf, ui
  */
 static void port_check_brr(Struct_SerialPort *p)
 {
-    uint32_t brr = p->instance->BRR;
+    uint32_t brr;
+
+    if (p->kind == PORT_KIND_SW)
+    {
+        return;   /* 软件串口没有 BRR，位定时由 DWT/HCLK 决定 */
+    }
+
+    brr = p->instance->BRR;
     if (brr == BSP_SERIAL_BRR_EXPECT)
     {
         return;
@@ -206,8 +245,12 @@ static void port_check_brr(Struct_SerialPort *p)
  *
  * ★ 恢复原状（或将来再对调）**只需互换下面两行**，其余代码不必动。
  * ================================================================== */
-#define PORT_CONSOLE   (&s_port6)   /* 调试台 -> USART6 (PG14/PG9) */
-#define PORT_LINK      (&s_port1)   /* 协议   -> USART1 (PA9/PB7)  */
+#define PORT_CONSOLE   (&s_port_sw)  /* ★ 调试台 -> 软件串口 PF0(TX)/PF1(RX), 9600 */
+#define PORT_LINK      (&s_port1)    /* ★ 香橙派协议 -> USART1 (PA9/PB7), 115200 */
+/* 旁路备用（恢复原状时用）：
+ *   #define PORT_CONSOLE (&s_port1)   // 调试台 -> USART1
+ *   #define PORT_LINK    (&s_port6)   // 协议   -> USART6(PG14/PG9，本板 PG9 被按住，不可用)
+ */
 
 void Bsp_Serial_Init(void)
 {
@@ -218,7 +261,32 @@ void Bsp_Serial_Init(void)
     }
     s_mutex_ready = (s_tx_mutex != NULL) ? 1U : 0U;
 
+    Bsp_SwUart_Init();            /* 软件串口（PF0/PF1）—— 调试台的后端 */
     port_check_brr(PORT_CONSOLE);
+}
+
+uint8_t Bsp_Serial_IsSoftware(void)
+{
+    return (PORT_CONSOLE->kind == PORT_KIND_SW) ? 1U : 0U;
+}
+
+/**
+ * 软件串口收到一个字节时由 TIM6 中断调用（中断上下文）。
+ * 只做入队，不做解析/打印。
+ */
+void Bsp_Serial_SwUartPushByte(uint8_t b)
+{
+    Struct_SerialPort *p = &s_port_sw;
+    uint16_t next = (uint16_t)((p->rx_head + 1U) % p->rx_size);
+
+    p->rx_total++;
+    if (next == p->rx_tail)
+    {
+        p->rx_drop++;      /* 缓冲满：丢新字节 */
+        return;
+    }
+    p->rx_buf[p->rx_head] = b;
+    p->rx_head = next;
 }
 
 void Bsp_Serial_Write(const uint8_t *buf, uint16_t len)
@@ -273,6 +341,10 @@ const char *Bsp_Serial_PortName(void)
 
 uint32_t Bsp_Serial_Brr(void)
 {
+    if (PORT_CONSOLE->kind == PORT_KIND_SW)
+    {
+        return 0U;   /* 软件串口无 BRR；banner 里用 Bsp_Serial_IsSoftware() 区分 */
+    }
     return PORT_CONSOLE->instance->BRR;
 }
 
@@ -420,6 +492,6 @@ __attribute__((used))
 int __io_putchar(int ch)
 {
     uint8_t c = (uint8_t)ch;
-    (void)HAL_UART_Transmit(PORT_CONSOLE->huart, &c, 1U, BSP_SERIAL_TX_TIMEOUT_MS);
+    (void)port_write(PORT_CONSOLE, &c, 1U);
     return ch;
 }

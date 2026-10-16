@@ -47,6 +47,18 @@ static void app_system_banner(void)
     Bsp_Serial_Printf("  debug port : %s\r\n", Bsp_Serial_PortName());
     osDelay(APP_SYSTEM_BANNER_GAP_MS);
 
+    if (Bsp_Serial_IsSoftware() != 0U)
+    {
+        /* 软件串口没有 BRR：位定时由 DWT/HCLK 决定，这里只报参数与协议口 */
+        Bsp_Serial_Printf("  baud       : 9600 8N1 (bit-bang, PF0=TX/PF1=RX)\r\n");
+        osDelay(APP_SYSTEM_BANNER_GAP_MS);
+        Bsp_Serial_Printf("  link port  : USART1 PA9/PB7 -> OrangePi\r\n");
+        osDelay(APP_SYSTEM_BANNER_GAP_MS);
+        Bsp_Serial_Printf("========================================\r\n\r\n");
+        osDelay(APP_SYSTEM_BANNER_GAP_MS);
+        return;
+    }
+
     Bsp_Serial_Printf("  BRR        : 0x%03lX (expect 0x%03lX)\r\n",
                       (unsigned long)Bsp_Serial_Brr(),
                       (unsigned long)Bsp_Serial_BrrExpected());
