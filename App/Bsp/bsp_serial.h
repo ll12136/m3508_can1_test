@@ -2,15 +2,23 @@
  * @file    bsp_serial.h
  * @brief   板级驱动：调试串口输出（printf 重定向）。
  *
- * 本工程两路串口的分工：
+ * 本工程两路串口的分工（★ **2026-10-16 起角色被临时对调，见下**）：
  *   USART1  PA9=TX / PB7=RX   <-> 电脑（调试输出 / 命令行）
  *   USART6  PG14=TX / PG9=RX  <-> 香橙派（GRASP_POSE 等协议）
+ *
+ * ★★ **临时对调（2026-10-16）**：USART6 的 RX（PG9）被外部拉低、收不到任何
+ *    字节，而 USART1 收发正常。为让协议先能用，`bsp_serial.c` 顶部的
+ *    `PORT_CONSOLE` / `PORT_LINK` 已互换 ⇒ **实际运行**时：
+ *      · `Bsp_Serial_*`（调试台/printf）物理走 **USART6 / PG14**（⚠️ 只能看、不能敲）
+ *      · `Bsp_Serial6_*`（香橙派协议）物理走 **USART1 / PA9/PB7**（收发可用）
+ *    接线必须跟着改：对端→PA9/PB7，调试终端→PG14。恢复只需把那两个宏换回来。
+ *    函数名仍保留原名（`Bsp_Serial6_*` 现在指向 USART1），读代码时以此说明为准。
  *
  * ⚠️ C 板外壳丝印是**错位的**，别按丝印接：
  *     丝印 "UART2"（4pin）才是实际 USART1；
  *     丝印 "UART1"（3pin）实际是 USART6。
  *
- * 具体用哪一路由 bsp_serial.c 顶部的 BSP_SERIAL_PORT 宏决定。
+ * 具体用哪一路由 bsp_serial.c 顶部的 PORT_CONSOLE / PORT_LINK 宏决定。
  * 115200 / 8N1
  *
  * 用法：

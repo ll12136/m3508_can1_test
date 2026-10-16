@@ -90,20 +90,24 @@ static void boot_selftest_uart12136(void)
 {
     static const uint8_t s_token[5] = { '1', '2', '1', '3', '6' };
 
-    /* USART1：先给一行提示（**不含 token 的数字**，方便比对），再发裸 token */
+    /* USART1：先给一行提示（**不含 token 的数字**，方便比对），再发裸 token。
+     * ⚠️ 角色对调后这条走的是**调试台**（物理 USART6/PG14）。 */
     Bsp_Serial_WriteString("\r\n[boot] uart selftest, token follows: ");
     Bsp_Serial_Write(s_token, (uint16_t)sizeof(s_token));
 
-    /* USART6：只发这 5 个字节，不给香橙派链路上掺文本。
-     * ★ 用**带返回值**的版本，把结果打到 USART1（不污染 USART6）——
-     *   这样"串口6 没输出"能立刻分清是"固件没发成功"还是"线路/对端问题"。 */
+    /* 对端/协议口：只发这 5 个字节，不给协议链路上掺文本。
+     * ★ 用**带返回值**的版本，把结果打到调试台（不污染协议口）——
+     *   这样"某路串口没输出"能立刻分清是"固件没发成功"还是"线路/对端问题"。
+     * ⚠️ 2026-10-16 起调试台与协议口**角色对调**（见 bsp_serial.c 顶部），
+     *    所以这里的 `Bsp_Serial6_*` 物理上是 **USART1(PA9/PB7)**；
+     *    下面一律用"调试台/协议口"称呼，避免按外设名认错口。 */
     if (Bsp_Serial6_WriteChecked(s_token, (uint16_t)sizeof(s_token)) == 0U)
     {
-        Bsp_Serial_WriteString("[boot] !! USART6 selftest TX: HAL NOT OK (busy/timeout/error)\r\n");
+        Bsp_Serial_WriteString("[boot] !! link-port selftest TX: HAL NOT OK (busy/timeout/error)\r\n");
     }
     else
     {
-        Bsp_Serial_WriteString("[boot] USART6 selftest TX: HAL ok (5 bytes shifted out)\r\n");
+        Bsp_Serial_WriteString("[boot] link-port selftest TX: HAL ok (5 bytes shifted out)\r\n");
     }
 }
 

@@ -23,7 +23,9 @@
  *
  * 2) 中断里**只塞环形缓冲**，不做任何解析。解析在任务上下文做。
  *
- * 3) `__io_putchar` **固定走 USART1**（调试台），不会被 USART6 抢走。
+ * 3) `__io_putchar` **固定走 PORT_CONSOLE**（调试台），不会被协议口抢走。
+ *    ★ 2026-10-16：临时角色对调后 PORT_CONSOLE = USART6，
+ *      详见下方"端口角色映射"一节。
  *
  * 4) 发送是**阻塞**的（HAL_UART_Transmit 轮询）。
  *    一行 50 字节 @115200 约 4.3ms —— 别在 1kHz 控制任务里打长字符串。
@@ -185,6 +187,28 @@ static void port_check_brr(Struct_SerialPort *p)
  * USART1：调试台
  * ================================================================== */
 
+/* ==================================================================
+ * ★★ 端口角色映射（**临时对调**，2026-10-16）
+ * ------------------------------------------------------------------
+ * 背景：USART6 的 RX（PG9）被外部持续拉低，一个字节都收不到；
+ *       USART1 的 PA9/PB7 收发都正常。为了让**香橙派协议**先能用，
+ *       这里把两个外设的**软件角色对调**：
+ *
+ *         PORT_CONSOLE = 调试台（`Bsp_Serial_*` + printf 重定向）
+ *         PORT_LINK    = 香橙派协议（`Bsp_Serial6_*` / `Bsp_Comm_*`）
+ *
+ * ⚠️ 物理层没变、也不可能变：F4 的 AF 是**引脚固定**的 ——
+ *    USART1 永远在 PA9/PB7，USART6 永远在 PG14/PG9。
+ *    所以"对调"只发生在软件绑定上，**接线必须跟着改**：
+ *      · 香橙派/对端 → PA9(USART1_TX) / PB7(USART1_RX) + GND
+ *      · 调试终端   → 仍接 PG14(USART6_TX)
+ *        ⚠️ PG9 是坏的 ⇒ 调试台**只能看日志、不能敲命令**。
+ *
+ * ★ 恢复原状（或将来再对调）**只需互换下面两行**，其余代码不必动。
+ * ================================================================== */
+#define PORT_CONSOLE   (&s_port6)   /* 调试台 -> USART6 (PG14/PG9) */
+#define PORT_LINK      (&s_port1)   /* 协议   -> USART1 (PA9/PB7)  */
+
 void Bsp_Serial_Init(void)
 {
     /* 建锁。CubeMX 的 CMSIS_V2 默认已开 configUSE_MUTEXES。 */
@@ -194,12 +218,12 @@ void Bsp_Serial_Init(void)
     }
     s_mutex_ready = (s_tx_mutex != NULL) ? 1U : 0U;
 
-    port_check_brr(&s_port1);
+    port_check_brr(PORT_CONSOLE);
 }
 
 void Bsp_Serial_Write(const uint8_t *buf, uint16_t len)
 {
-    port_write(&s_port1, buf, len);
+    port_write(PORT_CONSOLE, buf, len);
 }
 
 void Bsp_Serial_WriteString(const char *s)
@@ -233,7 +257,7 @@ int Bsp_Serial_Printf(const char *fmt, ...)
     {
         (void)osMutexAcquire(s_tx_mutex, osWaitForever);
     }
-    port_write(&s_port1, (const uint8_t *)s_tx_buf, len);
+    port_write(PORT_CONSOLE, (const uint8_t *)s_tx_buf, len);
     if (s_mutex_ready)
     {
         (void)osMutexRelease(s_tx_mutex);
@@ -244,12 +268,12 @@ int Bsp_Serial_Printf(const char *fmt, ...)
 
 const char *Bsp_Serial_PortName(void)
 {
-    return s_port1.name;
+    return PORT_CONSOLE->name;
 }
 
 uint32_t Bsp_Serial_Brr(void)
 {
-    return s_port1.instance->BRR;
+    return PORT_CONSOLE->instance->BRR;
 }
 
 uint32_t Bsp_Serial_BrrExpected(void)
@@ -259,46 +283,50 @@ uint32_t Bsp_Serial_BrrExpected(void)
 
 void Bsp_Serial_StartRx(void)
 {
-    port_start_rx(&s_port1);
+    port_start_rx(PORT_CONSOLE);
 }
 
 int Bsp_Serial_RxPop(uint8_t *out)
 {
-    return port_rx_pop(&s_port1, out);
+    return port_rx_pop(PORT_CONSOLE, out);
 }
 
 uint32_t Bsp_Serial_RxTotal(void)
 {
-    return s_port1.rx_total;
+    return PORT_CONSOLE->rx_total;
 }
 
 uint32_t Bsp_Serial_RxDropped(void)
 {
-    return s_port1.rx_drop;
+    return PORT_CONSOLE->rx_drop;
 }
 
 /* ==================================================================
  * USART6：香橙派
  * ================================================================== */
 
+/* ==================================================================
+ * "USART6" 接口组 —— ★ 当前实际绑定到 PORT_LINK = USART1（见顶部对调说明）
+ * ================================================================== */
+
 void Bsp_Serial6_Init(void)
 {
-    port_check_brr(&s_port6);
+    port_check_brr(PORT_LINK);
 }
 
 void Bsp_Serial6_StartRx(void)
 {
-    port_start_rx(&s_port6);
+    port_start_rx(PORT_LINK);
 }
 
 int Bsp_Serial6_RxPop(uint8_t *out)
 {
-    return port_rx_pop(&s_port6, out);
+    return port_rx_pop(PORT_LINK, out);
 }
 
 void Bsp_Serial6_Write(const uint8_t *buf, uint16_t len)
 {
-    port_write(&s_port6, buf, len);
+    port_write(PORT_LINK, buf, len);
 }
 
 uint8_t Bsp_Serial6_WriteChecked(const uint8_t *buf, uint16_t len)
@@ -310,22 +338,22 @@ uint8_t Bsp_Serial6_WriteChecked(const uint8_t *buf, uint16_t len)
      *   还是
      *     ② 发成功了、但线路/对端/接错口的问题。
      *   返回 1 = HAL_OK（字节已推进移位寄存器），0 = 非 OK。 */
-    return (port_write(&s_port6, buf, len) == HAL_OK) ? 1U : 0U;
+    return (port_write(PORT_LINK, buf, len) == HAL_OK) ? 1U : 0U;
 }
 
 uint32_t Bsp_Serial6_RxTotal(void)
 {
-    return s_port6.rx_total;
+    return PORT_LINK->rx_total;
 }
 
 uint32_t Bsp_Serial6_RxDropped(void)
 {
-    return s_port6.rx_drop;
+    return PORT_LINK->rx_drop;
 }
 
 const char *Bsp_Serial6_PortName(void)
 {
-    return s_port6.name;
+    return PORT_LINK->name;
 }
 
 /* ==================================================================
@@ -375,8 +403,9 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
  * syscalls.c 里的 _write() 会循环调用本函数，所以实现这一个就够了。
  * 本函数是弱符号 __io_putchar 的强定义，链接时会覆盖默认实现。
  *
- * ⚠️ **固定走 USART1（调试台）** —— 不能被 USART6 抢走，
+ * ⚠️ **固定走 PORT_CONSOLE（调试台）** —— 不能被协议口抢走，
  *    否则香橙派那边会收到一堆调试信息。
+ *    ★ 2026-10-16 角色对调后 PORT_CONSOLE = USART6（PG14/PG9），见文件顶部说明。
  *
  * ⚠️ `__attribute__((used))` 不能去掉：
  *    Bsp_Serial_Printf() 直接调 vsnprintf，**不经过** printf -> _write -> __io_putchar
@@ -391,6 +420,6 @@ __attribute__((used))
 int __io_putchar(int ch)
 {
     uint8_t c = (uint8_t)ch;
-    (void)HAL_UART_Transmit(&huart1, &c, 1U, BSP_SERIAL_TX_TIMEOUT_MS);
+    (void)HAL_UART_Transmit(PORT_CONSOLE->huart, &c, 1U, BSP_SERIAL_TX_TIMEOUT_MS);
     return ch;
 }
