@@ -204,20 +204,34 @@ static const Struct_Do_Step s_step_c09[] = {
  */
 /* ★★ 红/蓝区两套动作表（2026-10-16）
  * ------------------------------------------------------------------
- * 红蓝真正要区分的是"每次要跑到的坐标"（如 cmd0300 / cmd04 的 arm_x/arm_y），
- * 这些值在**这张表**里、不在 g_params 里 ⇒ 表本身也要按区域分两套：
- *   [0] 红区 = 原有那张表（逐行原样保留，注释未动）
- *   [1] 蓝区 = 开机整份复制红区，再由 do_zone_blue_overrides() 覆盖差异项
- * `s_act_table` 是"当前区域那一行"的宏 ⇒ 下面所有 `s_act_table[...]` 自动跟随
- * 区域；区域由协议帧第 3 字节选择（0x00 红 / 0x10 蓝，见 app_params.h）。 */
-static Struct_Do_Act s_act_table_all[2][DO_ACT_COUNT] = {
+ * 红蓝真正要区分的是"**每次要跑到的坐标**"（如 cmd0300 / cmd04 / cmd08 / cmd09 的
+ * `arm_x` / `arm_y`）⇒ 同一张表写两份，**要改哪一区就直接改那一份**：
+ *     [0] = 红区（下面第一份）
+ *     [1] = 蓝区（下面第二份，格式与红区完全一样）
+ *
+ * ★ 改法：**只动需要不同的字段**，通常就是 `arm_x` / `arm_y` 两个数；
+ *   其余字段（名字、步骤指针、步数、各开关、`Run_Point`）必须与红区保持一致。
+ * ★ `DO_NO_ARM` = 不走位；`DO_ARM_ZERO` = 两个关节角直接归零（复位用，不走逆解）。
+ * ★ 区域由协议帧第 3 字节选择（0x00 红 / 0x10 蓝，见 app_params.h）；
+ *   `s_act_table` 指向"当前区域那一行" ⇒ 下面所有 `s_act_table[...]` 用法自动
+ *   跟随区域；切区后**下一次动作就走新坐标**（不需要重灌参数）。
+ * ------------------------------------------------------------------
+ * 字段顺序（见表头注释）：
+ *   名字, 走位x, 走位y, 步骤, 步数, [Run_Point], 等?, 标零?, 走位先?, 补偿
+ *   （`Run_Point` 只有委派 `prog run N` 的条目才有，必须是结构体最后一个字段）
+ */
+static const Struct_Do_Act s_act_table_all[2][DO_ACT_COUNT] = {
+
+    /* ==================================================================
+     * [0] 红区
+     * ================================================================== */
     [0] = {
     /*                    名字         走位x       走位y      步骤             步数 等? 标零? 先走位? 补偿 */
     /* 0x00 校准机械臂（标零）：只把当前位置设为机械零点，不动执行器。
      * ★ Couple_After=0（**标零后关补偿**）：
      *   标零会把关节角归零，如果补偿还开着，腕关节会立刻按公式跳到
      *   另一个角度 —— 标完零末端会猛地动一下。 */
-    [DO_ACT_CMD_00]    = { "cmd00",  DO_NO_ARM, DO_NO_ARM, NULL,             0U,                      0U, 1U, 1U, 0U },
+    [DO_ACT_CMD_00]    = { "cmd00",  DO_NO_ARM, DO_NO_ARM, NULL,0U,                      0U, 1U, 1U, 0U },
     /* 0x01 复位：★ **先取消补偿 -> 舵机归位 -> 机械臂折叠**
      *   Arm_First=0：舵机段先跑。
      *   Couple_After=2：收尾不动补偿 —— 它在**步骤第 1 步**就关掉了，
@@ -257,33 +271,34 @@ static Struct_Do_Act s_act_table_all[2][DO_ACT_COUNT] = {
     /* 上电：只摆舵机，不动机械臂 */
     [DO_ACT_BOOT]      = { "boot",   DO_NO_ARM, DO_NO_ARM, s_step_boot,      DO_STEPS(s_step_boot),   0U, 0U, 1U, 2U },
     },
+
+    /* ==================================================================
+     * [1] 蓝区  ★★ **要区分红蓝就改这里** ★★
+     * ------------------------------------------------------------------
+     * 字段顺序与红区**完全一致**；下面当前值 = 红区值（还没区分）。
+     * 需要区分时：**只改带 `★` 那几行的 `arm_x` / `arm_y` 两个数**，
+     * 其余字段原样别动（改了会让步骤/开关错位）。
+     * ================================================================== */
+    [1] = {
+        [DO_ACT_CMD_00]    = { "cmd00",  DO_NO_ARM,   DO_NO_ARM, NULL,            0U,                      0U, 1U, 1U, 0U },
+        [DO_ACT_CMD_01]    = { "cmd01",  DO_ARM_ZERO, 0.0f,      s_step_reset,    DO_STEPS(s_step_reset),  1U, 0U, 0U, 2U },
+        [DO_ACT_CMD_02]    = { "cmd02",  270.0f,      400.0f,    s_step_stand,    DO_STEPS(s_step_stand),  1U, 0U, 1U, 1U },  /* ★ 立起位坐标 */
+        [DO_ACT_CMD_03_00] = { "cmd0300",220.0f,      300.0f,    s_step_t3_arm,   DO_STEPS(s_step_t3_arm), 1U, 0U, 1U, 2U },  /* ★ 0x03 00 走位坐标 */
+        [DO_ACT_CMD_03_01] = { "cmd0301",DO_NO_ARM,   DO_NO_ARM, s_step_t3_servo, DO_STEPS(s_step_t3_servo), 1U, 0U, 1U, 2U },
+        [DO_ACT_CMD_04]    = { "cmd04",  310.0f,      390.0f,    s_step_c04,      DO_STEPS(s_step_c04),    1U, 0U, 1U, 2U },  /* ★ 0x04 走位坐标 */
+        [DO_ACT_CMD_05]    = { "cmd05",  DO_NO_ARM,   DO_NO_ARM, NULL,            0U,                      0U, 0U, 1U, 2U },
+        [DO_ACT_CMD_06]    = { "cmd06",  DO_NO_ARM,   DO_NO_ARM, NULL,            0U,                      0U, 0U, 1U, 2U },
+        [DO_ACT_CMD_07]    = { "cmd07",  DO_NO_ARM,   DO_NO_ARM, NULL,            0U,                      0U, 0U, 1U, 2U },
+        [DO_ACT_CMD_08]    = { "cmd08",  340.0f,      370.0f,    s_step_c08,      DO_STEPS(s_step_c08),    1U, 0U, 1U, 2U },  /* ★ 0x08 走位坐标 */
+        [DO_ACT_CMD_08_01] = { "cmd0801",DO_NO_ARM,   DO_NO_ARM, NULL,            0U,                      1U, 0U, 1U, 2U, 5U },  /* 委派 prog run 4 */
+        [DO_ACT_CMD_09]    = { "cmd09",  240.0f,      370.0f,    s_step_c09,      DO_STEPS(s_step_c09),    1U, 0U, 1U, 2U },  /* ★ 0x09 走位坐标 */
+        [DO_ACT_CMD_09_01] = { "cmd0901",DO_NO_ARM,   DO_NO_ARM, NULL,            0U,                      1U, 0U, 1U, 2U, 6U },  /* 委派 prog run 5 */
+        [DO_ACT_BOOT]      = { "boot",   DO_NO_ARM,   DO_NO_ARM, s_step_boot,     DO_STEPS(s_step_boot),   0U, 0U, 1U, 2U },
+    },
 };
 
 /* ★ 当前区域那一行（0 = 红、1 = 蓝）；既有 `s_act_table[...]` 用法自动跟随区域。 */
 #define s_act_table (s_act_table_all[g_app_zone])
-
-/**
- * 蓝区与红区**不同的动作表字段**写在这里（其余自动与红区相同）。
- * 当前为空 = 蓝区暂与红区完全一致；把下面注释放开、填蓝区实测坐标即可，例如：
- *     s_act_table_all[1][DO_ACT_CMD_03_00].arm_x = 300.0f;
- *     s_act_table_all[1][DO_ACT_CMD_03_00].arm_y = 300.0f;
- *     s_act_table_all[1][DO_ACT_CMD_04].arm_x    = 370.0f;
- *     s_act_table_all[1][DO_ACT_CMD_04].arm_y    = 390.0f;
- */
-static void do_zone_blue_overrides(void)
-{
-    (void)0;   /* ★ 尚无蓝区专属坐标 */
-}
-
-/** 开机调用一次：蓝区动作表 = 红区动作表 + 蓝区覆盖项。 */
-void App_Do_InitZones(void)
-{
-    for (uint8_t i = 0U; i < (uint8_t)DO_ACT_COUNT; i++)
-    {
-        s_act_table_all[1][i] = s_act_table_all[0][i];
-    }
-    do_zone_blue_overrides();
-}
 
 /* ================================================================== */
 /* 运行状态                                                            */
