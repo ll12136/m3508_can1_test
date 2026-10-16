@@ -37,6 +37,7 @@
 #include "app_comm.h"
 #include "app_do.h"
 #include "app_motor.h"
+#include "app_track.h"   /* ★ 视觉跟随：1kHz 里推进目标 */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -199,6 +200,7 @@ void StartArmCtrlTask(void *argument)
   for (;;)
   {
     App_Motor_Task1kHz();   /* 电机控制环：反馈解算 + PID + 发 0x200 电流帧 */
+    App_Track_Tick();       /* ★ 视觉跟随：限速逼近目标 → 逆解 → 下发关节设定点 */
 
     vTaskDelayUntil(&xLastWakeTime, xPeriod);
   }

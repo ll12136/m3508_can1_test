@@ -25,6 +25,8 @@ typedef enum
     COMM_ACT_RUN_POINT,     /* 跑一个抓取点位（调 App_Prog_Run）*/
     COMM_ACT_GRIP,          /* 夹爪夹取 */
     COMM_ACT_OPEN,          /* 夹爪松手 */
+    COMM_ACT_TRACK,         /* ★ 视觉跟随：SUB/A3 两字节 = dx/dy 增量（int8，mm）*/
+    COMM_ACT_TRACK_EN,      /* ★ 视觉跟随开关：SUB = 0 关 / 1 开（1 失败回 ERR_EXEC）*/
     COMM_ACT_STOP           /* 中止当前任务 */
 } Enum_Comm_Action;
 

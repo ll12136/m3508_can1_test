@@ -17,6 +17,7 @@
 #include "app_params.h"      /* g_params.servo_boot_deg */
 #include "bsp_comm.h"
 #include "app_comm.h"
+#include "app_track.h"       /* ★ 视觉跟随 */
 #include "app_comm_data.h"   /* App_Comm_BootPulse */
 #include "app_params_apply.h"
 
@@ -155,6 +156,7 @@ void App_System_Init(void)
      *    —— 看起来就是"刚上电来回摆一下"。
      *    值来自 g_params.servo_boot_deg（App/Params/app_params.c）。 */
     App_Params_InitZones();      /* ★ 先把红/蓝两套参数表准备好（蓝区=红区+覆盖） */
+    App_Track_Init();            /* ★ 视觉跟随状态清零（进入跟随需 motor on + track on） */
     App_Params_ApplyServoPreload();
 
     /* ★ 上电诊断：预装载到底装了什么（读实际记录值） */

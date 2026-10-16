@@ -35,6 +35,8 @@
 #include "app_comm.h"
 #include "app_params.h"          /* ★ 红/蓝区参数 */
 #include "app_params_apply.h"    /* App_Params_Apply()：换区后重灌 */
+#include "app_track.h"           /* ★ 视觉跟随 */
+#include <stdio.h>               /* sscanf */
 #include "app_comm_data.h"
 #include "app_do.h"
 
@@ -98,6 +100,10 @@ static void console_help(void)
     Bsp_Serial_Printf("  status                          打印一行状态\r\n");
     Bsp_Serial_Printf("  version                         版本信息\r\n");
     Bsp_Serial_Printf("  zone [0|1]                      红/蓝区参数：查询 / 切换\r\n");
+    Bsp_Serial_Printf("  track                           视觉跟随状态\r\n");
+    Bsp_Serial_Printf("  track on|off                    进入 / 退出跟随（需先 motor on）\r\n");
+    Bsp_Serial_Printf("  track d <dx> <dy>               手动发增量(mm)，空中验证跟随之用\r\n");
+    Bsp_Serial_Printf("  track goto <x> <y>              手动设绝对目标(mm)\r\n");
     Bsp_Serial_Printf("\r\n");
     Bsp_Serial_Printf("  motor                           电机 / CAN 诊断\r\n");
     Bsp_Serial_Printf("  motor on|off                    使能 / 失能输出 (默认关)\r\n");
@@ -365,6 +371,44 @@ static void console_exec(char *line)
             Bsp_Serial_Printf("zone = %s (%u)   用法: zone 0(红) | zone 1(蓝)\r\n",
                               App_Params_ZoneName(),
                               (unsigned)App_Params_GetZone());
+        }
+    }
+    else if (strncmp(line, "track", 5) == 0)
+    {
+        /* track                     查询状态
+         * track on | off            进入 / 退出跟随（需先 motor on）
+         * track d <dx> <dy>         手动增量（mm），空中验证跟随之用
+         * track goto <x> <y>        手动设绝对目标（mm） */
+        int i1 = 0;
+        int i2 = 0;
+
+        if (strcmp(line, "track") == 0)
+        {
+            App_Track_Status();
+        }
+        else if (strcmp(line, "track on") == 0)
+        {
+            Bsp_Serial_Printf((App_Track_Start() != 0U) ? "track on\r\n"
+                                                        : "!! track on 失败：先 motor on\r\n");
+        }
+        else if (strcmp(line, "track off") == 0)
+        {
+            App_Track_Stop();
+            Bsp_Serial_Printf("track off\r\n");
+        }
+        else if (sscanf(line, "track d %d %d", &i1, &i2) == 2)
+        {
+            App_Track_SetDeltaMm((int16_t)i1, (int16_t)i2);
+            Bsp_Serial_Printf("track d %d %d\r\n", i1, i2);
+        }
+        else if (sscanf(line, "track goto %d %d", &i1, &i2) == 2)
+        {
+            App_Track_SetTargetMm((float)i1, (float)i2);
+            Bsp_Serial_Printf("track goto %d %d\r\n", i1, i2);
+        }
+        else
+        {
+            Bsp_Serial_Printf("用法: track | track on|off | track d <dx> <dy> | track goto <x> <y>\r\n");
         }
     }
     else if (strcmp(line, "motor") == 0)

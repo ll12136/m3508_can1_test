@@ -90,6 +90,13 @@ static const Struct_Comm_Cmd s_cmds[] = {
      *   0x09 00 -> cmd09（走位 + 舵机）
      *   0x09 01 -> cmd0901（抓取 = prog run 5　立柱环绕点）*/
     {0x09U, COMM_ACT_ACTION, 0x00U, 1U}, /* ★ 已接 app_do 的 cmd09（走位 + 舵机）*/
+
+    /* ★ 0x20 视觉跟随目标（每帧给增量，高频流）：
+     *   帧 = AA 20 ZONE dx dy 55，dx/dy 是 **int8 增量（mm，±127）**
+     *   need_resp = 0：不回帧，省带宽（香橙派按 30~50Hz 发）*/
+    {0x20U, COMM_ACT_TRACK,    0U, 0U},
+    /* ★ 0x21 跟随开关：SUB(帧第4字节) = 0 关 / 1 开（开成功回 OK，失败回 ERR_EXEC）*/
+    {0x21U, COMM_ACT_TRACK_EN, 0U, 1U},
 };
 
 #define COMM_CMD_COUNT (sizeof(s_cmds) / sizeof(s_cmds[0]))

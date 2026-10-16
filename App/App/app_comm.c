@@ -26,6 +26,7 @@
 #include "app_motor.h"   /* App_Motor_Enable / IsEnabled */
 #include "app_grip.h"
 #include "app_do.h"
+#include "app_track.h"           /* ★ 视觉跟随 */
 
 #include <stddef.h>   /* NULL */
 
@@ -189,7 +190,7 @@ static void do_report(uint8_t cmd_id, Enum_Do_Act act)
  * ------------------------------------------------------------------
  * @return 0 = 已接受（回 OK），非 0 = 拒绝（已经回好对应的错误码）
  * ================================================================== */
-static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
+static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub, uint8_t a3)
 {
     switch (c->action)
     {
@@ -355,6 +356,27 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
             s_exec_cnt++;
             break;
 
+        case COMM_ACT_TRACK:
+            /* sub(payload[2]) / a3(payload[3]) 当作 int8 增量（mm） */
+            App_Track_SetDeltaMm((int16_t)(int8_t)sub, (int16_t)(int8_t)a3);
+            s_exec_cnt++;
+            break;
+
+        case COMM_ACT_TRACK_EN:
+            if (sub != 0U)
+            {
+                if (App_Track_Start() == 0U)
+                {
+                    return 0U;      /* 电机未使能 ⇒ 回 ERR_EXEC */
+                }
+            }
+            else
+            {
+                App_Track_Stop();
+            }
+            s_exec_cnt++;
+            break;
+
         case COMM_ACT_NONE:
         default:
             /* 占位：不做事，但仍然接受（回 OK）*/
@@ -431,7 +453,7 @@ static void handle_frame(const uint8_t *payload)
     }
 
     /* ---- 执行（子命令在帧第 4 字节 = payload[2]）---- */
-    if (dispatch(c, payload[2]) == 0U)
+    if (dispatch(c, payload[2], payload[3]) == 0U)
     {
         respond(COMM_ST_OK, cmd_id);
     }

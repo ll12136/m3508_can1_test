@@ -155,6 +155,9 @@ App_Params_t g_params_all[2] =
     .pos_retry_max = 3U,                         /* ★ 未到位时"重新跑到目标位置"的次数上限
                                                   * （走位/归零用 App_Motor_IsPosArrived() 判到位；
                                                   *  0 = 不重试。当前由 app_prog/app_do 直接读）*/
+    /* ---- 7. 视觉跟随（慢速球够用；抖就调小 Vmax）---- */
+    .track_vmax_mm_s = 60.0f,                    /* ★ 跟随限速 mm/s */
+    .track_stale_ms  = 200U,                     /* ★ 200ms 没有新目标 ⇒ 停住 */
     },
     /* [1] 蓝区：开机由 App_Params_InitZones() 复制 [0] 再叠加覆盖
      *     （不在这里写初值，避免两份表不同步） */

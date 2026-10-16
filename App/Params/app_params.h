@@ -95,6 +95,10 @@ typedef struct {
     uint16_t do_tick_ms, do_en_settle_ms, do_arm_timeout_ms;
     uint16_t kin_ticks_per_step, prog_ticks_per_step, prog_settle_timeout_ms;
     uint32_t jog_default_ms;
+
+    /* ===== 7. 视觉跟随（俯视相机 → 香橙派发增量；红蓝共用）===== */
+    float    track_vmax_mm_s;     /* 跟随限速（mm/s）：越小越稳，抖动就调小 */
+    uint16_t track_stale_ms;      /* 目标过期（ms）：这么久没新帧就停住 */
 } App_Params_t;
 
 /* ==================================================================

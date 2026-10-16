@@ -58,6 +58,7 @@ set(SOURCES
     App/Control/alg_pid.c
     App/Control/alg_kinematics.c
     App/App/app_system.c
+    App/App/app_track.c
     App/App/app_motor.c
     App/App/app_console.c
     App/App/app_led.c
