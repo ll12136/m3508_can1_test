@@ -9,7 +9,12 @@
 
 #include "app_params.h"
 
-App_Params_t g_params =
+App_Params_t g_params_all[2] =
+{
+    /* ==============================================================
+     * [0] 红区 —— 原有初值表（逐字段注释保持不变；这就是"红区参数"）
+     * ============================================================== */
+    [0] =
 {
     /* ===== 1. 关节电机（M3508 + C620，CAN1）===== */
     .can_id           = { 1U, 2U },              /* ← dvc_m3508.c:564（电机 0 -> ID1、电机 1 -> ID2）*/
@@ -150,4 +155,54 @@ App_Params_t g_params =
     .pos_retry_max = 3U,                         /* ★ 未到位时"重新跑到目标位置"的次数上限
                                                   * （走位/归零用 App_Motor_IsPosArrived() 判到位；
                                                   *  0 = 不重试。当前由 app_prog/app_do 直接读）*/
+    },
+    /* [1] 蓝区：开机由 App_Params_InitZones() 复制 [0] 再叠加覆盖
+     *     （不在这里写初值，避免两份表不同步） */
 };
+
+/* ==================================================================
+ * 红/蓝区切换（详见 app_params.h 顶部说明）
+ * ================================================================== */
+volatile uint8_t g_app_zone = 0U;   /* 缺省红区 */
+
+/**
+ * 蓝区与红区**不同的字段**写在这里（其余自动与红区相同）。
+ * 目前为空 = 蓝区暂与红区完全一致；需要区分时逐条打开即可，例如：
+ *     App_Params_t *b = &g_params_all[1];
+ *     b->pid_kp[0] = 12.0f;
+ *     b->servo_boot_deg[1] = 160.0f;
+ */
+static void params_blue_overrides(void)
+{
+    App_Params_t *b = &g_params_all[1];
+    (void)b;   /* ★ 尚无蓝区专属值 */
+}
+
+void App_Params_InitZones(void)
+{
+    g_params_all[1] = g_params_all[0];   /* 蓝区先整份复制红区 */
+    params_blue_overrides();             /* 再叠加蓝区覆盖项 */
+    g_app_zone = 0U;
+}
+
+uint8_t App_Params_SetZone(uint8_t zone)
+{
+    uint8_t z = (zone != 0U) ? 1U : 0U;
+
+    if (z == g_app_zone)
+    {
+        return 0U;
+    }
+    g_app_zone = z;
+    return 1U;
+}
+
+uint8_t App_Params_GetZone(void)
+{
+    return g_app_zone;
+}
+
+const char *App_Params_ZoneName(void)
+{
+    return (g_app_zone == 0U) ? "RED" : "BLUE";
+}

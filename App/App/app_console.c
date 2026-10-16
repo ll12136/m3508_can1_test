@@ -33,6 +33,8 @@
 #include "app_prog_data.h"
 #include "bsp_comm.h"
 #include "app_comm.h"
+#include "app_params.h"          /* ★ 红/蓝区参数 */
+#include "app_params_apply.h"    /* App_Params_Apply()：换区后重灌 */
 #include "app_comm_data.h"
 #include "app_do.h"
 
@@ -95,6 +97,7 @@ static void console_help(void)
     Bsp_Serial_Printf("  log on|off                      开/关每秒周期日志 (默认关)\r\n");
     Bsp_Serial_Printf("  status                          打印一行状态\r\n");
     Bsp_Serial_Printf("  version                         版本信息\r\n");
+    Bsp_Serial_Printf("  zone [0|1]                      红/蓝区参数：查询 / 切换\r\n");
     Bsp_Serial_Printf("\r\n");
     Bsp_Serial_Printf("  motor                           电机 / CAN 诊断\r\n");
     Bsp_Serial_Printf("  motor on|off                    使能 / 失能输出 (默认关)\r\n");
@@ -343,6 +346,26 @@ static void console_exec(char *line)
     else if (strcmp(line, "version") == 0)
     {
         Bsp_Serial_Printf("RA arm controller  built %s %s\r\n", __DATE__, __TIME__);
+    }
+    else if ((strncmp(line, "zone", 4) == 0) && ((line[4] == '\0') || (line[4] == ' ')))
+    {
+        /* zone            → 查询当前红/蓝区
+         * zone 0 | zone 1 → 切红区 / 蓝区（并重灌参数，运行时字段立刻生效） */
+        if ((line[5] == '0') || (line[5] == '1'))
+        {
+            uint8_t z = (uint8_t)(line[5] - '0');
+            if (App_Params_SetZone(z) != 0U)
+            {
+                App_Params_Apply();
+            }
+            Bsp_Serial_Printf("zone -> %s\r\n", App_Params_ZoneName());
+        }
+        else
+        {
+            Bsp_Serial_Printf("zone = %s (%u)   用法: zone 0(红) | zone 1(蓝)\r\n",
+                              App_Params_ZoneName(),
+                              (unsigned)App_Params_GetZone());
+        }
     }
     else if (strcmp(line, "motor") == 0)
     {

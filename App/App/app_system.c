@@ -54,6 +54,8 @@ static void app_system_banner(void)
         osDelay(APP_SYSTEM_BANNER_GAP_MS);
         Bsp_Serial_Printf("  link port  : USART1 PA9/PB7 -> OrangePi\r\n");
         osDelay(APP_SYSTEM_BANNER_GAP_MS);
+        Bsp_Serial_Printf("  zone       : %s (红/蓝区两套参数)\r\n", App_Params_ZoneName());
+        osDelay(APP_SYSTEM_BANNER_GAP_MS);
         Bsp_Serial_Printf("========================================\r\n\r\n");
         osDelay(APP_SYSTEM_BANNER_GAP_MS);
         return;
@@ -152,6 +154,7 @@ void App_System_Init(void)
      *    否则 PWM 会先启到中位，舵机先动一下、再被上电序列拉到目标
      *    —— 看起来就是"刚上电来回摆一下"。
      *    值来自 g_params.servo_boot_deg（App/Params/app_params.c）。 */
+    App_Params_InitZones();      /* ★ 先把红/蓝两套参数表准备好（蓝区=红区+覆盖） */
     App_Params_ApplyServoPreload();
 
     /* ★ 上电诊断：预装载到底装了什么（读实际记录值） */

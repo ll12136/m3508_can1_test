@@ -17,6 +17,8 @@
 #include "app_comm.h"
 #include "app_comm_data.h"
 
+#include "app_params.h"          /* ★ 红/蓝区参数（帧第 3 字节选区域） */
+#include "app_params_apply.h"    /* App_Params_Apply()：换区后重灌 */
 #include "bsp_comm.h"
 #include "bsp_serial.h"
 #include "app_prog.h"
@@ -367,14 +369,27 @@ static uint8_t dispatch(const Struct_Comm_Cmd *c, uint8_t sub)
 static void handle_frame(const uint8_t *payload)
 {
     uint8_t cmd_id = payload[0];   /* 帧第 2 字节 = 命令
-                                    * 帧第 3 字节 payload[1] = 子命令（0x03 用）
-                                    * —— 在 dispatch() 里取用 */
+                                    * 帧第 3 字节 payload[1] = ★ **区域**（0x00 红区 / 0x10 蓝区）
+                                    * 帧第 4 字节 payload[2] = 子命令（原 A1 位置，0x03 等用）
+                                    * 帧第 5 字节 payload[3] = 备用
+                                    * —— 子命令在 dispatch() 里取用 */
 
     s_rx_frames++;
 
+    /* ---- ★ 区域选择：上位机**每条指令**都带区域位 ---- */
+    if (App_Params_SetZone((payload[1] == 0x10U) ? 1U : 0U) != 0U)
+    {
+        App_Params_Apply();   /* 换区后重灌参数：运行时能生效的字段立刻生效 */
+        if (s_echo_on != 0U)
+        {
+            Bsp_Serial_Printf("   [zone] 已切到 %s 区，参数已重灌\r\n",
+                              App_Params_ZoneName());
+        }
+    }
+
     if (s_echo_on != 0U)
     {
-        Bsp_Serial_Printf("<- RX CMD=0x%02X ARG=%02X %02X %02X\r\n",
+        Bsp_Serial_Printf("<- RX CMD=0x%02X ZONE=%02X SUB=%02X A3=%02X\r\n",
                           (unsigned)cmd_id,
                           (unsigned)payload[1], (unsigned)payload[2],
                           (unsigned)payload[3]);
@@ -414,8 +429,8 @@ static void handle_frame(const uint8_t *payload)
         return;
     }
 
-    /* ---- 执行 ---- */
-    if (dispatch(c, payload[1]) == 0U)
+    /* ---- 执行（子命令在帧第 4 字节 = payload[2]）---- */
+    if (dispatch(c, payload[2]) == 0U)
     {
         respond(COMM_ST_OK, cmd_id);
     }

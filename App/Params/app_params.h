@@ -97,7 +97,39 @@ typedef struct {
     uint32_t jog_default_ms;
 } App_Params_t;
 
-extern App_Params_t g_params;                       /* ★ 全局唯一参数对象 */
+/* ==================================================================
+ * ★ 红/蓝区两套参数（2026-10-16）
+ * ------------------------------------------------------------------
+ * 协议帧第 3 字节（A1）选择区域：**0x00 = 红区、0x10 = 蓝区**；
+ * 子命令随之挪到帧第 4 字节（A2）。上位机每条指令都带区域位。
+ *
+ * 为了不逐个改动约 70 处 `g_params.xxx` 访问点，这里用宏把 `g_params`
+ * 映射到"当前区域"那一套：
+ *        g_params  ≡  g_params_all[g_app_zone]
+ * 所有既有代码于是自动跟随区域；区域变化后由调用方调用
+ * `App_Params_Apply()` 重新灌入（运行时能改的字段立刻生效，
+ * 上电类字段仍只在启动时使用）。
+ *
+ * 两套初值都在 `app_params.c`：红区 = 原有那张表（逐字段注释不变）；
+ * 蓝区 = 开机复制红区，再在 `params_blue_overrides()` 里逐条覆盖
+ * 需要不同的字段（★ 蓝区要改就改那个函数）。
+ * ================================================================== */
+extern App_Params_t     g_params_all[2];   /* [0] 红区、[1] 蓝区 */
+extern volatile uint8_t g_app_zone;        /* 当前区域：0 = 红、1 = 蓝 */
+#define g_params (g_params_all[g_app_zone])
+
+/** 开机调用一次：把蓝区初始化为"红区 + 覆盖项"。 */
+void App_Params_InitZones(void);
+
+/** 设置当前区域（0=红、1=蓝）。返回 1 表示区域发生变化（调用方应重新 Apply）。 */
+uint8_t App_Params_SetZone(uint8_t zone);
+
+/** 当前区域：0 = 红、1 = 蓝。 */
+uint8_t App_Params_GetZone(void);
+
+/** 区域名："RED" / "BLUE"。 */
+const char *App_Params_ZoneName(void);
+
 void App_Params_ResetToDefault(App_Params_t *p);    /* 复位为下面这份初值 */
 
 #ifdef __cplusplus
