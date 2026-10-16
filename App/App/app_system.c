@@ -155,6 +155,7 @@ void App_System_Init(void)
      *    —— 看起来就是"刚上电来回摆一下"。
      *    值来自 g_params.servo_boot_deg（App/Params/app_params.c）。 */
     App_Params_InitZones();      /* ★ 先把红/蓝两套参数表准备好（蓝区=红区+覆盖） */
+    App_Do_InitZones();          /* ★ 动作表同样分红/蓝两套（要走到的坐标不同） */
     App_Params_ApplyServoPreload();
 
     /* ★ 上电诊断：预装载到底装了什么（读实际记录值） */

@@ -301,6 +301,10 @@ void App_Do_List(void);
 /** `do <名字>`：按名字跑一个动作。返回 1 = 已启动；0 = 名字不认识。 */
 uint8_t App_Do_RunByName(const char *name);
 
+/** 开机调用一次：把红/蓝两套动作表准备好（蓝区 = 红区 + do_zone_blue_overrides()）。
+ *  红蓝真正的区别是"每次要跑到的坐标"（cmd0300 / cmd04 / cmd08 / cmd09 的 arm_x/arm_y）。 */
+void App_Do_InitZones(void);
+
 /** 槽位名字；非法返回 "?"。 */
 const char *App_Do_ActName(Enum_Do_Act act);
 

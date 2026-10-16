@@ -202,7 +202,16 @@ static const Struct_Do_Step s_step_c09[] = {
  *   不是"相对当前位置"。不可达会报
  *   `# !! do: '名字' 走位启动失败（不可达？）`。
  */
-static const Struct_Do_Act s_act_table[DO_ACT_COUNT] = {
+/* ★★ 红/蓝区两套动作表（2026-10-16）
+ * ------------------------------------------------------------------
+ * 红蓝真正要区分的是"每次要跑到的坐标"（如 cmd0300 / cmd04 的 arm_x/arm_y），
+ * 这些值在**这张表**里、不在 g_params 里 ⇒ 表本身也要按区域分两套：
+ *   [0] 红区 = 原有那张表（逐行原样保留，注释未动）
+ *   [1] 蓝区 = 开机整份复制红区，再由 do_zone_blue_overrides() 覆盖差异项
+ * `s_act_table` 是"当前区域那一行"的宏 ⇒ 下面所有 `s_act_table[...]` 自动跟随
+ * 区域；区域由协议帧第 3 字节选择（0x00 红 / 0x10 蓝，见 app_params.h）。 */
+static Struct_Do_Act s_act_table_all[2][DO_ACT_COUNT] = {
+    [0] = {
     /*                    名字         走位x       走位y      步骤             步数 等? 标零? 先走位? 补偿 */
     /* 0x00 校准机械臂（标零）：只把当前位置设为机械零点，不动执行器。
      * ★ Couple_After=0（**标零后关补偿**）：
@@ -247,7 +256,34 @@ static const Struct_Do_Act s_act_table[DO_ACT_COUNT] = {
     [DO_ACT_CMD_09_01] = { "cmd0901", DO_NO_ARM, DO_NO_ARM, NULL, 0U, 1U, 0U, 1U, 2U, 6U },
     /* 上电：只摆舵机，不动机械臂 */
     [DO_ACT_BOOT]      = { "boot",   DO_NO_ARM, DO_NO_ARM, s_step_boot,      DO_STEPS(s_step_boot),   0U, 0U, 1U, 2U },
+    },
 };
+
+/* ★ 当前区域那一行（0 = 红、1 = 蓝）；既有 `s_act_table[...]` 用法自动跟随区域。 */
+#define s_act_table (s_act_table_all[g_app_zone])
+
+/**
+ * 蓝区与红区**不同的动作表字段**写在这里（其余自动与红区相同）。
+ * 当前为空 = 蓝区暂与红区完全一致；把下面注释放开、填蓝区实测坐标即可，例如：
+ *     s_act_table_all[1][DO_ACT_CMD_03_00].arm_x = 300.0f;
+ *     s_act_table_all[1][DO_ACT_CMD_03_00].arm_y = 300.0f;
+ *     s_act_table_all[1][DO_ACT_CMD_04].arm_x    = 370.0f;
+ *     s_act_table_all[1][DO_ACT_CMD_04].arm_y    = 390.0f;
+ */
+static void do_zone_blue_overrides(void)
+{
+    (void)0;   /* ★ 尚无蓝区专属坐标 */
+}
+
+/** 开机调用一次：蓝区动作表 = 红区动作表 + 蓝区覆盖项。 */
+void App_Do_InitZones(void)
+{
+    for (uint8_t i = 0U; i < (uint8_t)DO_ACT_COUNT; i++)
+    {
+        s_act_table_all[1][i] = s_act_table_all[0][i];
+    }
+    do_zone_blue_overrides();
+}
 
 /* ================================================================== */
 /* 运行状态                                                            */
