@@ -1,0 +1,39 @@
+name: 机械臂固件与对接文档
+description: 报告构建问题、接口说明歧义或已有的设备观察。
+title: "[机械臂] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        无需接线、上电、烧录或运行机械臂来填写此表。涉及异常动作时，请先确保设备安全断电。
+        这里的内容公开可见。请删除姓名、本机路径、设备编号、密钥和现场照片中的敏感信息。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题类型
+      options:
+        - 构建或工具链
+        - 视觉协议或串口文档
+        - 参数表或区域切换
+        - 已有实机观察（不要求复现）
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: 使用的分支、提交或文档链接
+      description: 请注明是否在阅读折叠的历史资料。
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 场景、预期和实际结果
+      description: 构建问题请注明工具链版本和第一条错误。文档问题请写出对应章节。
+      placeholder: |
+        环境或章节：
+        预期：
+        实际：
+    validations:
+      required: true
