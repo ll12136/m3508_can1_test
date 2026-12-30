@@ -1,36 +1,54 @@
-> # ★ 本仓库实际内容请看这一节（2026-10 起）
->
-> 仓库标题里的说明来自**上游模板**（`PieceZhang/STM32-CAN-M3508-M2006-GM6020`），**下面第 2 节起的原文已不适用于本分支**：
-> 本分支 `main` 是 **RoboMaster C 板（STM32F407IGHx）机械臂固件**，在 RA 参考工程之上移植 + 参数集中化 + 增加**红/蓝区两套参数**与**视觉闭环跟随**。
->
-> **1) 上机调参入口**：`App/Params/app_params.c` 的 `g_params`（红区初值；蓝区在 `params_blue_overrides()`），**不是** 下文说的 `Core/Inc/app_config.h`。
->
-> **2) 串口分工（已变更）**
-> | 用途 | 端口 | 参数 |
-> |---|---|---|
-> | **上位机协议（香橙派）** | **USART1**：4pin 口 `pin1=PB7(板RX)`、`pin2=PA9(板TX)`、`pin3=GND` | **115200 8N1** |
-> | 调试台（控制台） | **软件串口 PF0(TX)/PF1(RX)**：8pin 排针 `pin8=PF0`、`pin6=PF1`、`pin2=GND` | **9600 8N1** |
-> | ~~USART6（3pin 口）~~ | 已弃用（RX 被外部低阻按住） | — |
->
-> **3) 香橙派（上位机）对接入口 —— 从这里开始**
-> - 协议与接线、帧格式、指令表、时序、成对窗口/超时、坐标系与相机标定、10 秒链路自检：**`App/Docs/视觉跟随协议.md`**
-> - 参考实现（Python，含"不接相机也能自测"的 `--selftest` 画圆）：**`App/Docs/orangepi_track_example.py`**
-> - 完整指令表：`App/Docs/指令表.md`
->
-> **4) 构建与烧录**
-> ```bash
-> # 构建（工具链无 Build 模式，用 Prepare）
-> pwsh tools/Invoke-Stm32Workflow.ps1 -ProjectDir . -Mode Prepare
-> # 产物：build/debug/m3508_can1_test.elf/.hex/.bin
-> # 烧录（CMSIS-DAP + OpenOCD）
-> openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
->         -c "adapter speed 2000" \
->         -c "program build/debug/m3508_can1_test.hex verify reset exit"
-> ```
->
-> **5) 文档索引**：`App/Docs/指令表.md`（协议与调试台命令）、`App/Docs/视觉跟随协议.md`（视觉对接）、`App/Docs/整机参数总表.md`（参数含义）。
->
-> ---
+# STM32 机械臂 · 香橙派视觉跟随
+
+基于 RoboMaster C 板（STM32F407IGHx）的机械臂固件。在 RA 参考工程上移植，集中管理红、蓝区参数，通过串口接收香橙派的视觉目标。仓库名沿用早期电机测试工程，以下入口对应当前 `main` 分支。
+
+## 从哪里读起
+
+| 想弄清的问题 | 入口 |
+| --- | --- |
+| 目标怎么传给机械臂？ | [视觉跟随协议](App/Docs/视觉跟随协议.md) 第 2–6 节：帧格式、回应、时序和坐标系 |
+| 红区与蓝区差在哪？ | [参数初值与覆盖逻辑](App/Params/app_params.c) · [整机参数总表](App/Docs/整机参数总表.md) |
+| 怎么对照上位机实现？ | [香橙派 Python 示例](App/Docs/orangepi_track_example.py) · [指令表](App/Docs/指令表.md) |
+
+**读参数时先找 `g_params_all`。** `App_Params_InitZones()` 把红区 `[0]` 复制到蓝区 `[1]`，再调用 `params_blue_overrides()` 覆盖差异项。要比较两套参数，需同时查看初值和覆盖项，而不是只看旧模板的 `Core/Inc/app_config.h`。
+
+## 两个串口的分工
+
+| 用途 | 端口 | 参数 |
+|---|---|---|
+| **上位机协议（香橙派）** | **USART1**：4pin 口 `pin1=PB7(板RX)`、`pin2=PA9(板TX)`、`pin3=GND` | **115200 8N1** |
+| 调试台（控制台） | **软件串口 PF0(TX)/PF1(RX)**：8pin 排针 `pin8=PF0`、`pin6=PF1`、`pin2=GND` | **9600 8N1** |
+| ~~USART6（3pin 口）~~ | 已弃用（RX 被外部低阻按住） | — |
+
+注意板上丝印与外设编号不同：上位机使用标有 **UART2 的 4 针口**，对应 **USART1**。接线前请核对所用板卡与[协议第 1 节](App/Docs/视觉跟随协议.md)是否一致。
+
+> **安全提示**：阅读源码不需要连接设备。示例的 `--selftest` 是生成测试轨迹，不等于与执行器隔离。不要在带动力的机械臂上盲试；先读协议第 8 节，确保动力隔离、急停和场地条件满足要求。
+
+<details>
+<summary>构建与烧录参考（仅构建时不要执行烧录命令）</summary>
+
+以下保留原工程命令。构建产物、烧录校验和实机运行是三个不同的结果。烧录会改写设备并复位，执行前必须确认目标和现场安全条件。
+
+```bash
+# 构建（工具链无 Build 模式，用 Prepare）
+pwsh tools/Invoke-Stm32Workflow.ps1 -ProjectDir . -Mode Prepare
+# 产物：build/debug/m3508_can1_test.elf/.hex/.bin
+# 烧录（CMSIS-DAP + OpenOCD）
+openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
+        -c "adapter speed 2000" \
+        -c "program build/debug/m3508_can1_test.hex verify reset exit"
+```
+
+</details>
+
+文档有歧义或构建报错？[提交反馈](https://github.com/ll12136/m3508_can1_test/issues/new?template=report.yml)时附上分支或提交号、文档位置和首条错误；不必连接设备复现。
+
+## 历史资料
+
+以下保留原仓库中的上游模板说明（`PieceZhang/STM32-CAN-M3508-M2006-GM6020`）和早期工程记录，供对照追溯。**其中的调参、接线及运行模式不作为当前分支的操作指南。**
+
+<details>
+<summary>展开历史原文 · 非当前分支指南</summary>
 
 # STM32-CAN-M3508-M2006-GM6020
 
@@ -237,3 +255,5 @@ Motor_SetPositionTarget(target_encoder, turn_count);
 For example, `Motor_SetPositionTarget(0U, 1U)` reaches encoder value zero once.
 If the motor already starts at zero, it makes one complete rotor revolution. The
 controller ramps speed up and down, then holds the final encoder position.
+
+</details>
